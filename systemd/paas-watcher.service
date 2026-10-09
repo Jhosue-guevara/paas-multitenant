@@ -1,0 +1,23 @@
+[Unit]
+Description=Servicio de despliegue del PaaS
+After=network-online.target minikube.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=paas-admin
+Group=paas-admin
+Environment=HOME=/opt/paas
+Environment=KUBECONFIG=/opt/paas/.kube/config
+Environment=PAAS_CHART=/opt/paas/charts/paas-app-chart
+Environment=PAAS_CLIENTES=/opt/paas/clientes
+ExecStart=/usr/bin/python3 /opt/paas/watcher.py
+Restart=on-failure
+RestartSec=10
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

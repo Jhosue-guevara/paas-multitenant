@@ -1,0 +1,6 @@
+apiVersion: v2
+name: paas-app-chart
+description: Plantilla estandarizada del PaaS. El cliente solo edita values.yaml
+type: application
+version: 1.0.0
+appVersion: "1.0"

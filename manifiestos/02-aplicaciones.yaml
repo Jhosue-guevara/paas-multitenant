@@ -1,0 +1,79 @@
+# Dos inquilinos con tecnologias distintas: un sitio web y una base de datos.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: contenido-web, namespace: super-selectos}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 1Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: sitio-super-selectos, namespace: super-selectos}
+spec:
+  replicas: 2
+  selector: {matchLabels: {app: web-selectos}}
+  template:
+    metadata: {labels: {app: web-selectos}}
+    spec:
+      containers:
+        - name: nginx
+          image: nginx:alpine
+          ports: [{containerPort: 80}]
+          volumeMounts:
+            - {name: datos, mountPath: /usr/share/nginx/html/archivos}
+      volumes:
+        - name: datos
+          persistentVolumeClaim: {claimName: contenido-web}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: web-selectos, namespace: super-selectos}
+spec:
+  selector: {app: web-selectos}
+  ports: [{port: 80, targetPort: 80}]
+---
+apiVersion: v1
+kind: Secret
+metadata: {name: postgres-cred, namespace: almacenes-siman}
+type: Opaque
+stringData:
+  POSTGRES_PASSWORD: "CAMBIAR_ESTA_CLAVE"
+  POSTGRES_USER: "siman"
+  POSTGRES_DB: "inventario"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: datos-postgres, namespace: almacenes-siman}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 2Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: bd-almacenes-siman, namespace: almacenes-siman}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: bd-siman}}
+  template:
+    metadata: {labels: {app: bd-siman}}
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          ports: [{containerPort: 5432}]
+          envFrom: [{secretRef: {name: postgres-cred}}]
+          env:
+            - {name: PGDATA, value: /var/lib/postgresql/data/pgdata}
+          volumeMounts:
+            - {name: datos, mountPath: /var/lib/postgresql/data}
+      volumes:
+        - name: datos
+          persistentVolumeClaim: {claimName: datos-postgres}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: bd-siman, namespace: almacenes-siman}
+spec:
+  selector: {app: bd-siman}
+  ports: [{port: 5432, targetPort: 5432}]

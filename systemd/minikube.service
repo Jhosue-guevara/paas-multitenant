@@ -1,0 +1,16 @@
+[Unit]
+Description=Cluster minikube del laboratorio
+After=docker.service network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=admin1
+Environment=HOME=/home/admin1
+ExecStart=/usr/local/bin/minikube start
+ExecStop=/usr/local/bin/minikube stop
+TimeoutStartSec=900
+
+[Install]
+WantedBy=multi-user.target

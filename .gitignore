@@ -1,0 +1,23 @@
+# Credenciales y estado: nunca al repositorio
+clientes.json
+estado.json
+despliegues.log
+*.key
+*.crt
+.kube/
+.minikube/
+kubeconfig
+
+# Valores reales de clientes
+clientes/*/values.yaml
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Sistema
+.DS_Store
+*.swp
+*.tmp

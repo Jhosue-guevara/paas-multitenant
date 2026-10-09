@@ -1,0 +1,171 @@
+# PaaS multi-inquilino sobre Kubernetes
+
+Plataforma como servicio construida sobre un clúster de Kubernetes de tres nodos.
+Dos empresas salvadoreñas — Súper Selectos y Almacenes Simán — comparten la misma
+infraestructura sin poder verse entre sí, cada una con su cuota de recursos y su
+propio panel de autoservicio.
+
+![Arquitectura](docs/arquitectura-paas.png)
+
+## Qué resuelve
+
+El cliente no administra servidores. Entra a un panel web, llena un formulario con
+el nombre de su aplicación, la imagen del contenedor, las variables de entorno y el
+dominio que quiere, y la plataforma se encarga del resto: genera los manifiestos,
+despliega con Helm, enruta el tráfico y aplica los límites de su plan.
+
+Nunca ve un `Deployment`, nunca entra por SSH, nunca sabe que Kubernetes existe.
+
+## Estructura
+
+```
+.
+├── panel/
+│   ├── panel.py          Panel de autoservicio con login por cliente
+│   └── watcher.py        Servicio que detecta cambios y despliega con Helm
+├── chart/
+│   └── paas-app-chart/   Plantilla de Helm: el cliente solo toca values.yaml
+├── manifiestos/
+│   ├── 01-gobernanza.yaml            Cuotas, límites por defecto y aislamiento
+│   ├── 02-aplicaciones.yaml          Nginx para un cliente, PostgreSQL para el otro
+│   └── 03-excepciones-plataforma.yaml  Puertas para monitoreo e Ingress
+├── dashboards/
+│   └── paas-multitenant.json         Tablero de Grafana filtrado por $namespace
+├── systemd/              Servicios para que todo arranque solo
+└── docs/
+```
+
+## Arquitectura de seguridad
+
+La pieza central del diseño es que **el panel web nunca toca el clúster**.
+
+| Componente | Usuario | Puede hacer | No puede hacer |
+|---|---|---|---|
+| Panel web | `paas-cliente` | Escribir el `values.yaml` del cliente autenticado | Leer el chart, ejecutar helm, hablar con Kubernetes |
+| Servicio de despliegue | `paas-admin` | Leer el chart, ejecutar `helm upgrade` | Recibir tráfico de red |
+
+Si alguien compromete el panel, lo peor que consigue es editar un archivo de texto
+que vuelve a validarse antes de desplegarse. El `kubeconfig` vive en otro usuario,
+en otro proceso, sin puerto abierto.
+
+Los permisos del sistema de archivos refuerzan la separación:
+
+```
+/opt/paas/                        711  paas-admin   atravesable, no listable
+├── charts/paas-app-chart/        750  paas-admin   el cliente no lo ve
+├── clientes/<cliente>/
+│   └── values.yaml               660  paas-admin:paas-edicion
+└── .kube/config                  600  paas-admin
+
+/var/lib/paas-web/
+├── panel.py                      750  paas-cliente
+└── editable/values.yaml          ->   enlace simbólico al archivo del cliente
+```
+
+## Validación en tres capas
+
+Los topes del plan se comprueban tres veces, en lugares distintos:
+
+1. **El navegador** limita los campos con `max`, para guiar al usuario.
+2. **El panel** revalida en el servidor, porque el navegador se puede saltar.
+3. **El servicio de despliegue** vuelve a revisar el archivo antes de ejecutar helm,
+   por si alguien lo editó por otra vía.
+
+```
+$ curl -X POST .../guardar -d "maxReplicas=50&rpm=99999"
+El maximo de replicas debe estar entre 1 y 5.
+El limite de peticiones debe estar entre 1 y 600.
+```
+
+## Aislamiento entre inquilinos
+
+Con Calico como CNI, las `NetworkPolicy` se aplican de verdad:
+
+```
+$ kubectl exec -n super-selectos deploy/sitio -- ping -c 3 <ip-de-siman>
+3 packets transmitted, 0 packets received, 100% packet loss
+
+$ kubectl exec -n super-selectos deploy/sitio -- ping -c 3 <ip-del-mismo-namespace>
+3 packets transmitted, 3 packets received, 0% packet loss
+```
+
+Bloquea entre inquilinos, permite dentro del inquilino, y abre excepciones
+controladas para el monitoreo y el balanceador.
+
+## Puesta en marcha
+
+### 1. Clúster
+
+```bash
+minikube start --driver=docker --nodes=3 --cpus=2 --memory=2200mb --cni=calico
+minikube addons enable metrics-server
+```
+
+Calico es obligatorio: el CNI por defecto acepta las `NetworkPolicy` pero no las aplica.
+
+### 2. Gobernanza y aplicaciones
+
+```bash
+kubectl apply -f manifiestos/01-gobernanza.yaml
+kubectl apply -f manifiestos/02-aplicaciones.yaml
+```
+
+### 3. Ingress y monitoreo
+
+```bash
+helm repo add ingress-nginx https://kubernetes.github.io/ingress-nginx
+helm install ingress-nginx ingress-nginx/ingress-nginx -n ingress-nginx --create-namespace \
+  --set controller.service.type=NodePort \
+  --set controller.service.nodePorts.http=30080 \
+  --set controller.ingressClassResource.default=true
+
+helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+helm install prometheus prometheus-community/kube-prometheus-stack -n monitoring --create-namespace
+
+kubectl apply -f manifiestos/03-excepciones-plataforma.yaml
+```
+
+### 4. Usuarios y permisos
+
+```bash
+sudo useradd -r -m -d /opt/paas -s /usr/sbin/nologin paas-admin
+sudo useradd -r -m -d /var/lib/paas-web -s /usr/sbin/nologin paas-cliente
+sudo groupadd -f paas-edicion
+sudo usermod -aG paas-edicion paas-cliente
+```
+
+### 5. Panel y servicio de despliegue
+
+```bash
+sudo -u paas-cliente python3 /var/lib/paas-web/panel.py --crear-cliente
+sudo systemctl enable --now paas-panel paas-watcher
+```
+
+El panel queda en `http://<servidor>:8088`.
+
+## Monitoreo
+
+El tablero de Grafana (`dashboards/paas-multitenant.json`) se filtra con la variable
+`$namespace` y muestra, por inquilino: consumo de CPU y RAM desde cAdvisor, disco
+contratado, porcentaje de cada cuota consumida y el costo proyectado a 30 días con
+tarifas de 0.05 USD por núcleo-hora, 0.01 por GB-hora de RAM y 0.002 por GB-hora de disco.
+
+## Limitaciones conocidas
+
+**Métricas de volumen.** minikube usa `hostPath` para los PVC, y el kubelet no publica
+`kubelet_volume_stats_*` para ese tipo. El uso real de disco se mide con `du` dentro del
+pod; el tablero muestra el disco contratado y la tasa de escritura. En un clúster con
+almacenamiento de nube las métricas aparecen solas.
+
+**Red por inquilino.** Kubernetes 1.33 retiró las métricas `container_network_*` de
+cAdvisor. El tráfico se mide a nivel de nodo con node-exporter.
+
+**Cuota de almacenamiento.** La `ResourceQuota` limita cuánto disco puede *reservar* el
+inquilino, no cuánto puede *escribir* dentro de lo reservado. Con `hostPath` no hay
+sistema de archivos independiente que imponga el límite.
+
+## Contexto
+
+Trabajo para la asignatura de Informática en la Nube. Súper Selectos y Almacenes Simán
+son empresas reales usadas como escenario de clase; nada de esto se conecta con sus
+sistemas.
