@@ -20,7 +20,10 @@ import time
 import hashlib
 import secrets
 import datetime
+import shutil
 import threading
+from email.parser import BytesParser
+from email.policy import default as politica_email
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from http.cookies import SimpleCookie
 from urllib.parse import parse_qs
@@ -41,6 +44,80 @@ SEGURO_VAR = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
 _sesiones = {}
 _intentos = {}
 _candado = threading.Lock()
+
+# Modulo de deteccion por magic bytes (vive junto a este archivo)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    import deteccion
+except ImportError:
+    deteccion = None
+
+
+def parsear_multipart(tipo_contenido, cuerpo):
+    """
+    Separa un envio multipart/form-data en campos de texto y archivos.
+    Usa el analizador de correo de la biblioteca estandar: el formato
+    multipart de HTTP y el de MIME son el mismo.
+    Devuelve (campos, archivos) donde archivos = [(nombre, bytes)].
+    """
+    cabecera = ("Content-Type: %s\r\nMIME-Version: 1.0\r\n\r\n" % tipo_contenido).encode()
+    mensaje = BytesParser(policy=politica_email).parsebytes(cabecera + cuerpo)
+    campos, archivos = {}, []
+    if not mensaje.is_multipart():
+        return campos, archivos
+    for parte in mensaje.iter_parts():
+        nombre = parte.get_param("name", header="content-disposition")
+        if not nombre:
+            continue
+        archivo = parte.get_filename()
+        if archivo:
+            datos = parte.get_payload(decode=True) or b""
+            if datos:
+                archivos.append((archivo, datos))
+        else:
+            valor = parte.get_payload(decode=True)
+            valor = valor.decode("utf-8", "replace") if valor is not None else ""
+            campos.setdefault(nombre, []).append(valor)
+    return campos, archivos
+
+
+def registrar_construccion(perfil, nombre_archivo, datos, informe, etiqueta):
+    """
+    Guarda el archivo del cliente y deja una solicitud de construccion.
+    El panel NO ejecuta docker: solo deposita el archivo y la orden.
+    El servicio de despliegue, que corre como otro usuario, la recoge.
+    """
+    destino = os.path.join(os.path.dirname(perfil["archivo"]), "build")
+    os.makedirs(destino, exist_ok=True)
+    for viejo in os.listdir(destino):
+        if viejo != "solicitud.json":
+            try:
+                os.remove(os.path.join(destino, viejo))
+            except Exception:
+                pass
+
+    if informe["tipo"] == "dockerfile":
+        ruta = os.path.join(destino, "Dockerfile")
+    else:
+        extension = {"gzip": ".tar.gz", "tar": ".tar", "zip": ".zip",
+                     "bzip2": ".tar.bz2", "xz": ".tar.xz"}.get(informe["formato"], ".bin")
+        ruta = os.path.join(destino, "contexto" + extension)
+    with open(ruta, "wb") as fh:
+        fh.write(datos)
+
+    solicitud = {
+        "archivo": os.path.basename(ruta),
+        "nombre_original": nombre_archivo,
+        "tipo": informe["tipo"],
+        "formato": informe["formato"],
+        "imagen_base": informe["base"],
+        "etiqueta": etiqueta,
+        "solicitado": datetime.datetime.now().isoformat(timespec="seconds"),
+        "cliente": perfil["usuario"],
+    }
+    with open(os.path.join(destino, "solicitud.json"), "w", encoding="utf-8") as fh:
+        json.dump(solicitud, fh, indent=2, ensure_ascii=False)
+    return solicitud
 
 
 # ============================================================ credenciales
@@ -344,6 +421,26 @@ footer a{color:var(--apple-blue);text-decoration:none}
 font-weight:600;margin:0 0 12px}
 .acceso-caja .sub{font-size:17px;line-height:1.24;letter-spacing:-0.374px;color:var(--slate);margin:0 0 40px}
 .acceso-campos{display:flex;flex-direction:column;gap:16px;text-align:left}
+.opciones{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-bottom:24px}
+.opcion{display:flex;gap:12px;align-items:flex-start;border:1px solid var(--hairline);
+border-radius:20px;padding:16px 20px;cursor:pointer}
+.opcion:hover{border-color:var(--steel)}
+.opcion input{accent-color:var(--pricing-blue);width:18px;height:18px;margin-top:2px;flex:none}
+.opcion span{display:block}
+.opcion b{display:block;font-size:14px;font-weight:600;letter-spacing:-0.224px}
+.opcion em{display:block;font-style:normal;font-size:12px;letter-spacing:-0.12px;color:var(--slate);margin-top:2px}
+input[type=file]{width:100%;background:var(--studio-mist);border:1px dashed var(--steel);
+border-radius:20px;padding:20px;font-family:var(--sf-text);font-size:14px;letter-spacing:-0.224px}
+.nota-archivo{font-size:12px;line-height:1.33;letter-spacing:-0.12px;color:var(--slate);margin:12px 0 0}
+.nota-archivo code{background:var(--studio-mist);border-radius:6px;padding:1px 6px;font-size:11px}
+.informe{border-radius:20px;padding:20px 24px;margin-top:20px;font-size:14px;
+line-height:1.29;letter-spacing:-0.224px}
+.informe p{margin:0 0 8px}.informe p:last-child{margin-bottom:0}
+.informe code{background:rgba(0,0,0,.05);border-radius:6px;padding:1px 6px;font-size:12px}
+.informe ul{margin:8px 0 0;padding-left:20px}
+.informe .destacado{font-weight:600}
+.informe.aceptado{background:var(--studio-mist);color:var(--ink);border-left:4px solid var(--pricing-blue)}
+.informe.rechazado{background:var(--studio-mist);color:var(--launch-orange);border-left:4px solid var(--launch-orange)}
 .acceso .pill-azul{width:100%;justify-content:center;padding:14px 18px;font-size:14px;margin-top:8px}
 .aviso{background:var(--studio-mist);border-radius:28px;padding:20px 24px;margin-bottom:28px;
 font-size:14px;line-height:1.29;letter-spacing:-0.224px;color:var(--launch-orange);text-align:left}
@@ -366,6 +463,14 @@ document.addEventListener('DOMContentLoaded',function(){
   document.querySelectorAll('.quitar').forEach(function(b){
     b.addEventListener('click',function(){b.closest('.fila-var').remove();});});
   const a=document.getElementById('agregar'); if(a)a.addEventListener('click',nuevaVariable);
+  function modo(){
+    const archivo=document.querySelector('input[name=modo][value=archivo]').checked;
+    document.getElementById('bloque-enlace').style.display=archivo?'none':'grid';
+    document.getElementById('bloque-archivo').style.display=archivo?'block':'none';
+  }
+  document.querySelectorAll('input[name=modo]').forEach(function(r){
+    r.addEventListener('change',modo);});
+  modo();
   const chk=document.getElementById('autoscaling'),esc=document.getElementById('bloque-escalado');
   function sync(){esc.style.opacity=chk.checked?'1':'.45';
     esc.querySelectorAll('input').forEach(function(i){i.disabled=!chk.checked;});}
@@ -401,7 +506,8 @@ Las contrasenas se almacenan cifradas con scrypt.</p></footer>
 </body></html>""" % (CSS, bloque)
 
 
-def pagina_panel(perfil, d, csrf, errores=None, guardado=False, contenido=""):
+def pagina_panel(perfil, d, csrf, errores=None, guardado=False, contenido="",
+                 modo="enlace", informe=None):
     errores = errores or []
     e = html.escape
     plan = perfil["plan"]
@@ -429,12 +535,30 @@ def pagina_panel(perfil, d, csrf, errores=None, guardado=False, contenido=""):
         estado = ('<p class="estado">Configuracion guardada a las %s · el despliegue se aplica en segundos</p>'
                   % datetime.datetime.now().strftime("%H:%M:%S"))
 
+    bloque_informe = ""
+    if informe:
+        if informe["tipo"] == "rechazado":
+            lineas = "".join("<li>%s</li>" % e(p) for p in informe["problemas"])
+            aviso = ("<p class=\"destacado\">%s</p>" % e(informe["aviso"])) if informe.get("aviso") else ""
+            bloque_informe = ('<div class="informe rechazado">'
+                              '<p><b>Archivo rechazado</b> &nbsp;·&nbsp; nombre declarado '
+                              '<code>%s</code>, contenido real <code>%s</code></p>%s<ul>%s</ul></div>'
+                              % (e(informe["nombre"]), e(str(informe["formato"])), aviso, lineas))
+        else:
+            clase = "Dockerfile" if informe["tipo"] == "dockerfile" else "contexto de construccion"
+            bloque_informe = ('<div class="informe aceptado">'
+                              '<p><b>Archivo aceptado</b> &nbsp;·&nbsp; identificado como %s '
+                              '(formato real <code>%s</code>)</p>'
+                              '<p>Imagen base detectada: <code>%s</code>. '
+                              'La plataforma construira su imagen en los proximos segundos.</p></div>'
+                              % (clase, e(str(informe["formato"])), e(str(informe["base"]))))
+
     return """<!DOCTYPE html><html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Panel de despliegue — %(cliente)s</title><style>%(css)s</style></head><body>
 <div class="globalnav"><span class="marca">PaaS</span>
 <nav><a href="/">Despliegue</a><a href="#previa">Configuracion</a><a href="/salir">Salir</a></nav></div>
-<form method="post" action="/guardar">
+<form method="post" action="/guardar" enctype="multipart/form-data">
 <input type="hidden" name="csrf" value="%(csrf)s">
 <div class="localnav">
   <div><h1>%(cliente)s</h1>
@@ -461,15 +585,36 @@ def pagina_panel(perfil, d, csrf, errores=None, guardado=False, contenido=""):
       <label><span class="etiqueta">Dominio de acceso</span>
         <input type="text" name="domain" value="%(domain)s" required></label></div></div>
   <div class="tarjeta"><h3>Imagen del contenedor</h3>
-    <p class="ayuda">Indique la imagen publicada en un registro. Si en lugar de una imagen tiene
-       un Dockerfile, enviela a la plataforma y nosotros construimos la imagen por usted.</p>
-    <div class="rejilla">
+    <p class="ayuda">Puede indicarnos una imagen ya publicada en un registro, o enviarnos su
+       Dockerfile y nosotros construimos la imagen por usted.</p>
+
+    <div class="opciones">
+      <label class="opcion"><input type="radio" name="modo" value="enlace" %(modo_enlace)s>
+        <span><b>Tengo la imagen publicada</b><em>Docker Hub u otro registro</em></span></label>
+      <label class="opcion"><input type="radio" name="modo" value="archivo" %(modo_archivo)s>
+        <span><b>Quiero enviar mi Dockerfile</b><em>La plataforma construye la imagen</em></span></label>
+    </div>
+
+    <div id="bloque-enlace" class="rejilla">
       <label><span class="etiqueta">Repositorio</span>
-        <input type="text" name="repository" value="%(repository)s" required></label>
+        <input type="text" name="repository" value="%(repository)s"></label>
       <label><span class="etiqueta">Etiqueta</span>
-        <input type="text" name="tag" value="%(tag)s" required></label>
+        <input type="text" name="tag" value="%(tag)s"></label>
+    </div>
+
+    <div id="bloque-archivo">
+      <label><span class="etiqueta">Dockerfile o contexto comprimido</span>
+        <input type="file" name="contexto" accept=".tar,.gz,.tgz,.zip,.bz2,.xz,*"></label>
+      <p class="nota-archivo">Admitimos un Dockerfile suelto o un comprimido
+         (<code>.tar.gz</code>, <code>.zip</code>) con su codigo y el Dockerfile en la raiz.
+         La plataforma verifica el contenido real del archivo, no su nombre.</p>
+      %(informe)s
+    </div>
+
+    <div class="rejilla" style="margin-top:20px">
       <label><span class="etiqueta">Puerto de la aplicacion</span>
-        <input type="number" name="containerPort" value="%(containerPort)d" min="1" max="65535"></label></div></div>
+        <input type="number" name="containerPort" value="%(containerPort)d" min="1" max="65535"></label></div>
+  </div>
   <div class="tarjeta"><h3>Escalado</h3>
     <p class="ayuda">La plataforma ajusta las replicas segun la carga, dentro de los topes de su plan.</p>
     <div class="interruptor"><input type="checkbox" id="autoscaling" name="autoscaling" %(auto)s>
@@ -517,6 +662,9 @@ a las plantillas de despliegue ni a los datos de otros clientes.</p></footer>
         "minReplicas": d["minReplicas"], "maxReplicas": d["maxReplicas"],
         "targetCPU": d["targetCPU"], "rpm": d["rpm"], "conexiones": d["conexiones"],
         "auto": "checked" if d["autoscaling"] else "", "env": filas,
+        "modo_enlace": "" if modo == "archivo" else "checked",
+        "modo_archivo": "checked" if modo == "archivo" else "",
+        "informe": bloque_informe,
         "errores": bloque_err, "estado": estado, "contenido": e(contenido),
         "maxrep": plan["maxReplicas"], "maxrpm": plan["maxRpm"], "maxcon": plan["maxConexiones"],
     }
@@ -589,15 +737,28 @@ class Manejador(BaseHTTPRequestHandler):
                 actual = fh.read()
         except Exception as err:
             actual = "No se pudo leer la configuracion: %s" % err
-        self._enviar(pagina_panel(perfil, d, s["csrf"], contenido=actual))
+        modo_actual = "archivo" if str(d.get("repository", "")).startswith("paas/") else "enlace"
+        self._enviar(pagina_panel(perfil, d, s["csrf"], contenido=actual, modo=modo_actual))
 
     # ---------------- POST ----------------
     def do_POST(self):
         ruta = self.path.split("?")[0]
+        tipo = self.headers.get("Content-Type", "")
+        tope = 24 * 1024 * 1024 if "multipart/form-data" in tipo else 65536
         largo = int(self.headers.get("Content-Length", 0) or 0)
-        if largo > 65536:
-            self._enviar("<h1>413</h1>", 413); return
-        form = parse_qs(self.rfile.read(largo).decode("utf-8", "replace"), keep_blank_values=True)
+        if largo > tope:
+            self._enviar("<h1>413 archivo demasiado grande</h1>", 413); return
+
+        cuerpo = self.rfile.read(largo)
+        archivos = []
+        if "multipart/form-data" in tipo:
+            try:
+                form, archivos = parsear_multipart(tipo, cuerpo)
+            except Exception as err:
+                self._enviar("<h1>400 envio invalido: %s</h1>" % html.escape(str(err)[:80]), 400)
+                return
+        else:
+            form = parse_qs(cuerpo.decode("utf-8", "replace"), keep_blank_values=True)
 
         if ruta == "/acceder":
             self._acceder(form); return
@@ -615,6 +776,49 @@ class Manejador(BaseHTTPRequestHandler):
             cerrar_sesion(token)
             self._enviar(pagina_acceso("Su cuenta ya no esta disponible.")); return
 
+        modo = (form.get("modo", ["enlace"])[0] or "enlace").strip()
+        informe = None
+        etiqueta_local = None
+
+        if modo == "archivo" and archivos:
+            if deteccion is None:
+                self._enviar(pagina_panel(perfil, leer_valores(perfil["archivo"]), s["csrf"],
+                                          errores=["El modulo de deteccion no esta disponible."],
+                                          modo="archivo"))
+                return
+            nombre_archivo, datos = archivos[0]
+            informe = deteccion.inspeccionar(nombre_archivo, datos)
+            print("[%s] %s subio '%s' -> formato %s, %s"
+                  % (self.log_date_time_string(), s["usuario"], nombre_archivo[:40],
+                     informe["formato"], informe["tipo"]), flush=True)
+            if informe["tipo"] == "rechazado":
+                actual = ""
+                try:
+                    with open(perfil["archivo"], "r", encoding="utf-8") as fh:
+                        actual = fh.read()
+                except Exception:
+                    pass
+                self._enviar(pagina_panel(perfil, leer_valores(perfil["archivo"]), s["csrf"],
+                                          contenido=actual, modo="archivo", informe=informe))
+                return
+            etiqueta_local = "b%s" % datetime.datetime.now().strftime("%Y%m%d%H%M%S")
+            nombre_app = (form.get("appName", ["app"])[0] or "app").strip().lower()
+            nombre_app = re.sub(r"[^a-z0-9._\-]", "", nombre_app) or "app"
+            form["repository"] = ["paas/%s" % nombre_app]
+            form["tag"] = [etiqueta_local]
+
+        elif modo == "archivo" and not archivos:
+            actual = ""
+            try:
+                with open(perfil["archivo"], "r", encoding="utf-8") as fh:
+                    actual = fh.read()
+            except Exception:
+                pass
+            self._enviar(pagina_panel(perfil, leer_valores(perfil["archivo"]), s["csrf"],
+                                      errores=["Seleccione un archivo para enviar."],
+                                      contenido=actual, modo="archivo"))
+            return
+
         d, errores = validar(form, perfil["plan"])
         if errores:
             try:
@@ -622,16 +826,22 @@ class Manejador(BaseHTTPRequestHandler):
                     actual = fh.read()
             except Exception:
                 actual = ""
-            self._enviar(pagina_panel(perfil, d, s["csrf"], errores=errores, contenido=actual))
+            self._enviar(pagina_panel(perfil, d, s["csrf"], errores=errores, contenido=actual,
+                                      modo=modo, informe=informe))
             return
         try:
+            if etiqueta_local and informe:
+                registrar_construccion(perfil, archivos[0][0], archivos[0][1],
+                                       informe, etiqueta_local)
             contenido = escribir_valores(perfil["archivo"], d, perfil["nombre"])
         except Exception as err:
             self._enviar(pagina_panel(perfil, d, s["csrf"],
-                                      errores=["No se pudo guardar: %s" % err]))
+                                      errores=["No se pudo guardar: %s" % err],
+                                      modo=modo, informe=informe))
             return
         print("[%s] %s guardo su configuracion" % (self.log_date_time_string(), s["usuario"]), flush=True)
-        self._enviar(pagina_panel(perfil, d, s["csrf"], guardado=True, contenido=contenido))
+        self._enviar(pagina_panel(perfil, d, s["csrf"], guardado=True, contenido=contenido,
+                                  modo=modo, informe=informe))
 
     def _acceder(self, form):
         ip = self.client_address[0]
