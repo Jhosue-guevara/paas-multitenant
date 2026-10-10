@@ -347,105 +347,185 @@ def validar(form, plan):
 
 # ============================================================ estilos
 CSS = """
-:root{--gallery-white:#fff;--studio-mist:#f5f5f7;--paper-frost:#fafafc;
---hairline:#d6d6d6;--control-gray:#e6e6e8;--ink:#1d1d1f;--slate:#707070;
---steel:#86868b;--apple-blue:#0066cc;--pricing-blue:#0071e3;--launch-orange:#b64400;
---sf-display:'SF Pro Display',ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
---sf-text:'SF Pro Text',ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;}
+:root{--blanco:#fff;--mist:#f5f5f7;--frost:#fafafc;--hairline:#d6d6d6;
+--control:#e6e6e8;--ink:#1d1d1f;--slate:#707070;--steel:#86868b;
+--azul:#0066cc;--azul-fuerte:#0071e3;--naranja:#b64400;--verde:#1d7a44;
+--sfd:'SF Pro Display',ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+--sft:'SF Pro Text',ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+--lateral:252px}
 *{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--gallery-white);color:var(--ink);font-family:var(--sf-text);
-font-size:17px;line-height:1.47;letter-spacing:-0.374px;-webkit-font-smoothing:antialiased}
-.globalnav{height:44px;background:var(--gallery-white);display:flex;align-items:center;
-justify-content:space-between;padding:0 24px;border-bottom:1px solid var(--control-gray)}
-.globalnav a,.globalnav span{font-size:12px;line-height:1;letter-spacing:-0.12px;
-color:rgba(0,0,0,.8);text-decoration:none}
-.globalnav .marca{font-family:var(--sf-display);font-weight:600;letter-spacing:.228px;font-size:14px}
-.globalnav nav{display:flex;gap:24px;align-items:center}
-.localnav{background:var(--gallery-white);border-bottom:1px solid var(--hairline);padding:16px 24px;
-display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;position:sticky;top:0;z-index:30}
-.localnav h1{font-family:var(--sf-display);font-size:19px;line-height:1.21;letter-spacing:.228px;font-weight:600;margin:0}
-.localnav .meta{font-size:12px;letter-spacing:-0.12px;color:var(--slate);margin-top:2px}
-.controles{display:flex;gap:12px;align-items:center}
-.pill{border-radius:9999px;font-size:12px;line-height:16px;letter-spacing:-0.12px;padding:8px 18px;
-border:none;cursor:pointer;font-family:var(--sf-text);text-decoration:none;display:inline-flex;align-items:center}
-.pill-azul{background:var(--pricing-blue);color:#fff}.pill-azul:hover{background:#0077ed}
-.pill-linea{background:transparent;color:var(--ink);border:1px solid var(--steel)}
-.pill-linea:hover{border-color:var(--ink)}
-.pill:focus-visible{outline:2px solid var(--pricing-blue);outline-offset:3px}
-.hero{text-align:center;padding:80px 24px 64px}
-.kicker{font-family:var(--sf-display);font-size:21px;line-height:1;letter-spacing:.231px;font-weight:600;margin:0 0 20px}
-.display{font-family:var(--sf-display);font-size:clamp(40px,7vw,80px);line-height:1.05;
-letter-spacing:-1.2px;font-weight:600;margin:0 auto;max-width:14ch}
-.hero p{font-size:17px;line-height:1.24;letter-spacing:-0.374px;color:var(--slate);max-width:48ch;margin:28px auto 0}
-.estado{font-size:12px;letter-spacing:-0.12px;color:var(--launch-orange);font-weight:600;margin:24px 0 0}
-.banda{background:var(--studio-mist);padding:80px 24px 90px}
-.contenedor{max-width:1024px;margin:0 auto}
-.banda h2{font-family:var(--sf-display);font-size:40px;line-height:1;font-weight:600;margin:0 0 12px}
-.banda .sub{font-size:17px;line-height:1.24;letter-spacing:-0.374px;color:var(--slate);margin:0 0 40px;max-width:52ch}
-.tarjeta{background:var(--gallery-white);border-radius:28px;padding:28px;margin-bottom:20px}
-.tarjeta h3{font-family:var(--sf-display);font-size:24px;line-height:1.17;font-weight:600;margin:0 0 4px}
-.tarjeta .ayuda{font-size:14px;line-height:1.29;letter-spacing:-0.224px;color:var(--slate);margin:0 0 24px}
-.rejilla{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:20px}
+body{margin:0;background:var(--mist);color:var(--ink);font-family:var(--sft);
+font-size:14px;line-height:1.43;letter-spacing:-0.224px;-webkit-font-smoothing:antialiased}
+a{color:var(--azul);text-decoration:none}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.92em;
+background:var(--mist);border-radius:6px;padding:1px 6px}
+
+/* ---------- estructura ---------- */
+.app{display:flex;min-height:100vh}
+.lateral{width:var(--lateral);flex:none;background:var(--blanco);
+border-right:1px solid var(--control);display:flex;flex-direction:column;
+position:fixed;inset:0 auto 0 0;z-index:40}
+.principal{margin-left:var(--lateral);flex:1;min-width:0;display:flex;flex-direction:column}
+
+/* ---------- barra lateral ---------- */
+.marca{padding:20px 24px 16px;border-bottom:1px solid var(--control)}
+.marca .logo{font-family:var(--sfd);font-size:17px;font-weight:600;letter-spacing:.228px}
+.marca .sub{font-size:11px;letter-spacing:-0.12px;color:var(--slate);margin-top:2px}
+.cuenta{padding:16px 24px;border-bottom:1px solid var(--control)}
+.cuenta .nombre{font-size:14px;font-weight:600;letter-spacing:-0.224px}
+.cuenta .ns{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;
+color:var(--slate);margin-top:3px}
+.menu{padding:12px 12px;flex:1;overflow-y:auto}
+.menu .grupo{font-size:10px;letter-spacing:.04em;text-transform:uppercase;color:var(--steel);
+padding:14px 12px 6px;font-weight:600}
+.menu button{display:flex;align-items:center;gap:10px;width:100%;background:none;border:none;
+font-family:var(--sft);font-size:14px;letter-spacing:-0.224px;color:var(--ink);
+padding:9px 12px;border-radius:10px;cursor:pointer;text-align:left}
+.menu button:hover{background:var(--mist)}
+.menu button[aria-current=page]{background:var(--mist);font-weight:600}
+.menu button .punto{width:6px;height:6px;border-radius:50%;background:transparent;flex:none}
+.menu button[aria-current=page] .punto{background:var(--azul-fuerte)}
+.pie-lateral{padding:16px 24px;border-top:1px solid var(--control)}
+.pie-lateral a{font-size:12px;letter-spacing:-0.12px;color:var(--slate)}
+.pie-lateral a:hover{color:var(--ink)}
+
+/* ---------- cabecera ---------- */
+.cabecera{background:var(--blanco);border-bottom:1px solid var(--control);
+padding:18px 32px;display:flex;align-items:center;justify-content:space-between;
+gap:16px;position:sticky;top:0;z-index:30}
+.cabecera h1{font-family:var(--sfd);font-size:21px;line-height:1.2;letter-spacing:.231px;
+font-weight:600;margin:0}
+.cabecera .ruta{font-size:12px;letter-spacing:-0.12px;color:var(--slate);margin-top:3px}
+.acciones-cab{display:flex;align-items:center;gap:12px}
+
+/* ---------- contenido ---------- */
+.lienzo{padding:32px;flex:1}
+.seccion{display:none;max-width:860px}
+.seccion[data-activa]{display:block}
+.seccion>h2{font-family:var(--sfd);font-size:24px;line-height:1.17;font-weight:600;margin:0 0 6px}
+.seccion>.guia{font-size:14px;line-height:1.43;color:var(--slate);margin:0 0 24px;max-width:62ch}
+
+.panel{background:var(--blanco);border:1px solid var(--control);border-radius:14px;
+padding:24px;margin-bottom:16px}
+.panel h3{font-size:15px;font-weight:600;letter-spacing:-0.224px;margin:0 0 4px}
+.panel .ayuda{font-size:13px;line-height:1.38;color:var(--slate);margin:0 0 20px}
+
+.rejilla{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px}
 label{display:block}
-.etiqueta{font-size:12px;line-height:1.33;letter-spacing:-0.12px;color:var(--slate);display:block;margin-bottom:8px}
-input[type=text],input[type=password],input[type=number]{width:100%;background:var(--gallery-white);
-color:var(--ink);border:1px solid var(--steel);border-radius:980px;padding:12px 20px;
-font-family:var(--sf-text);font-size:14px;letter-spacing:-0.224px;line-height:1.29}
-input:focus{outline:none;border-color:var(--pricing-blue);box-shadow:0 0 0 3px rgba(0,113,227,.18)}
+.etiqueta{font-size:12px;letter-spacing:-0.12px;color:var(--slate);display:block;margin-bottom:6px}
+input[type=text],input[type=password],input[type=number]{width:100%;background:var(--blanco);
+color:var(--ink);border:1px solid var(--hairline);border-radius:9px;padding:9px 12px;
+font-family:var(--sft);font-size:14px;letter-spacing:-0.224px}
+input:focus{outline:none;border-color:var(--azul-fuerte);box-shadow:0 0 0 3px rgba(0,113,227,.15)}
+input:disabled{background:var(--mist);color:var(--steel)}
+
+/* ---------- estado ---------- */
+.estados{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:16px;margin-bottom:16px}
+.estado-caja{background:var(--blanco);border:1px solid var(--control);border-radius:14px;padding:20px}
+.estado-caja .rotulo{font-size:11px;letter-spacing:.02em;text-transform:uppercase;
+color:var(--steel);font-weight:600;margin-bottom:8px}
+.estado-caja .dato{font-family:var(--sfd);font-size:26px;line-height:1.1;font-weight:600;
+letter-spacing:-0.5px;word-break:break-word}
+.estado-caja .dato.chico{font-size:15px;letter-spacing:-0.224px;font-family:var(--sft)}
+.estado-caja .nota{font-size:12px;color:var(--slate);margin-top:6px}
+
+.insignia{display:inline-flex;align-items:center;gap:6px;border-radius:9999px;
+padding:5px 12px;font-size:12px;letter-spacing:-0.12px;font-weight:600}
+.insignia .luz{width:7px;height:7px;border-radius:50%;flex:none}
+.insignia.viva{background:rgba(29,122,68,.1);color:var(--verde)}
+.insignia.viva .luz{background:var(--verde)}
+.insignia.gris{background:var(--mist);color:var(--slate)}
+.insignia.gris .luz{background:var(--steel)}
+
+/* ---------- barras de cuota ---------- */
+.cuota{margin-bottom:18px}
+.cuota:last-child{margin-bottom:0}
+.cuota .fila{display:flex;justify-content:space-between;font-size:13px;margin-bottom:7px}
+.cuota .fila span:last-child{color:var(--slate);font-variant-numeric:tabular-nums}
+.barra{height:6px;background:var(--control);border-radius:9999px;overflow:hidden}
+.barra i{display:block;height:100%;background:var(--azul-fuerte);border-radius:9999px}
+.barra i.alta{background:var(--naranja)}
+
+/* ---------- botones ---------- */
+.btn{border-radius:9999px;font-size:13px;line-height:1;letter-spacing:-0.12px;padding:10px 18px;
+border:none;cursor:pointer;font-family:var(--sft);display:inline-flex;align-items:center;gap:8px}
+.btn-azul{background:var(--azul-fuerte);color:#fff;font-weight:500}
+.btn-azul:hover{background:#0077ed}
+.btn-linea{background:transparent;color:var(--ink);border:1px solid var(--hairline)}
+.btn-linea:hover{border-color:var(--steel)}
+.btn-texto{background:none;border:none;color:var(--azul);cursor:pointer;font-size:13px;
+font-family:var(--sft);padding:0}
+.btn:focus-visible,.menu button:focus-visible{outline:2px solid var(--azul-fuerte);outline-offset:2px}
+
+/* ---------- variables ---------- */
 .fila-var{display:grid;grid-template-columns:1fr 1fr auto;gap:12px;align-items:end;margin-bottom:12px}
-.quitar{background:transparent;border:none;color:var(--apple-blue);cursor:pointer;
-font-size:12px;letter-spacing:-0.12px;padding:12px 4px;font-family:var(--sf-text)}
-.interruptor{display:flex;align-items:center;gap:12px;margin-bottom:20px}
-.interruptor input{accent-color:var(--pricing-blue);width:18px;height:18px}
-.interruptor span{font-size:14px;letter-spacing:-0.224px}
-.limite{font-size:12px;letter-spacing:-0.12px;color:var(--launch-orange);margin-top:8px;display:block}
-.errores{background:var(--gallery-white);border-radius:28px;padding:28px;margin-bottom:20px;
-border-left:4px solid var(--launch-orange)}
-.errores p{margin:0 0 8px;font-size:14px;letter-spacing:-0.224px;color:var(--launch-orange);font-weight:600}
-.errores ul{margin:0;padding-left:20px;font-size:14px;letter-spacing:-0.224px;color:var(--slate)}
-.acciones{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:32px}
-.acciones .nota{font-size:12px;letter-spacing:-0.12px;color:var(--slate)}
-.previa{padding:80px 24px 90px}
-.previa h2{font-family:var(--sf-display);font-size:40px;line-height:1;font-weight:600;margin:0 0 12px}
-.previa .sub{font-size:17px;line-height:1.24;letter-spacing:-0.374px;color:var(--slate);margin:0 0 40px}
-pre{background:var(--studio-mist);border-radius:28px;padding:28px;overflow-x:auto;margin:0;
-font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;line-height:1.6;letter-spacing:0;color:var(--ink)}
-footer{background:var(--studio-mist);padding:40px 24px;border-top:1px solid var(--control-gray)}
-footer p{max-width:1024px;margin:0 auto;font-size:12px;line-height:1.33;letter-spacing:-0.12px;color:var(--slate)}
-footer a{color:var(--apple-blue);text-decoration:none}
-/* ---- acceso ---- */
-.acceso{min-height:calc(100vh - 44px);display:flex;align-items:center;justify-content:center;padding:40px 24px}
-.acceso-caja{width:100%;max-width:420px;text-align:center}
-.acceso-caja .kicker{font-size:21px;margin-bottom:12px}
-.acceso-caja h1{font-family:var(--sf-display);font-size:40px;line-height:1.05;letter-spacing:-1.2px;
-font-weight:600;margin:0 0 12px}
-.acceso-caja .sub{font-size:17px;line-height:1.24;letter-spacing:-0.374px;color:var(--slate);margin:0 0 40px}
-.acceso-campos{display:flex;flex-direction:column;gap:16px;text-align:left}
-.opciones{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-bottom:24px}
-.opcion{display:flex;gap:12px;align-items:flex-start;border:1px solid var(--hairline);
-border-radius:20px;padding:16px 20px;cursor:pointer}
+.quitar{background:none;border:none;color:var(--azul);cursor:pointer;font-size:13px;
+font-family:var(--sft);padding:9px 2px}
+
+/* ---------- opciones de imagen ---------- */
+.opciones{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-bottom:20px}
+.opcion{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--hairline);
+border-radius:12px;padding:14px 16px;cursor:pointer}
 .opcion:hover{border-color:var(--steel)}
-.opcion input{accent-color:var(--pricing-blue);width:18px;height:18px;margin-top:2px;flex:none}
-.opcion span{display:block}
-.opcion b{display:block;font-size:14px;font-weight:600;letter-spacing:-0.224px}
-.opcion em{display:block;font-style:normal;font-size:12px;letter-spacing:-0.12px;color:var(--slate);margin-top:2px}
-input[type=file]{width:100%;background:var(--studio-mist);border:1px dashed var(--steel);
-border-radius:20px;padding:20px;font-family:var(--sf-text);font-size:14px;letter-spacing:-0.224px}
-.nota-archivo{font-size:12px;line-height:1.33;letter-spacing:-0.12px;color:var(--slate);margin:12px 0 0}
-.nota-archivo code{background:var(--studio-mist);border-radius:6px;padding:1px 6px;font-size:11px}
-.informe{border-radius:20px;padding:20px 24px;margin-top:20px;font-size:14px;
-line-height:1.29;letter-spacing:-0.224px}
-.informe p{margin:0 0 8px}.informe p:last-child{margin-bottom:0}
-.informe code{background:rgba(0,0,0,.05);border-radius:6px;padding:1px 6px;font-size:12px}
-.informe ul{margin:8px 0 0;padding-left:20px}
+.opcion:has(input:checked){border-color:var(--azul-fuerte);background:rgba(0,113,227,.04)}
+.opcion input{accent-color:var(--azul-fuerte);width:16px;height:16px;margin-top:2px;flex:none}
+.opcion b{display:block;font-size:13px;font-weight:600}
+.opcion em{display:block;font-style:normal;font-size:12px;color:var(--slate);margin-top:2px}
+input[type=file]{width:100%;background:var(--mist);border:1px dashed var(--steel);
+border-radius:12px;padding:18px;font-family:var(--sft);font-size:13px}
+.nota-archivo{font-size:12px;line-height:1.4;color:var(--slate);margin:12px 0 0}
+
+/* ---------- avisos ---------- */
+.informe{border-radius:12px;padding:16px 18px;margin-top:18px;font-size:13px;line-height:1.4}
+.informe p{margin:0 0 6px}.informe p:last-child{margin-bottom:0}
+.informe ul{margin:8px 0 0;padding-left:18px}
 .informe .destacado{font-weight:600}
-.informe.aceptado{background:var(--studio-mist);color:var(--ink);border-left:4px solid var(--pricing-blue)}
-.informe.rechazado{background:var(--studio-mist);color:var(--launch-orange);border-left:4px solid var(--launch-orange)}
-.acceso .pill-azul{width:100%;justify-content:center;padding:14px 18px;font-size:14px;margin-top:8px}
-.aviso{background:var(--studio-mist);border-radius:28px;padding:20px 24px;margin-bottom:28px;
-font-size:14px;line-height:1.29;letter-spacing:-0.224px;color:var(--launch-orange);text-align:left}
-@media (max-width:640px){.hero{padding:52px 20px 40px}.banda,.previa{padding:52px 20px 64px}
-.banda h2,.previa h2{font-size:28px}.fila-var{grid-template-columns:1fr}}
+.informe.aceptado{background:rgba(0,113,227,.06);border-left:3px solid var(--azul-fuerte)}
+.informe.rechazado{background:rgba(182,68,0,.07);border-left:3px solid var(--naranja);color:var(--naranja)}
+.errores{background:rgba(182,68,0,.07);border-left:3px solid var(--naranja);border-radius:12px;
+padding:16px 18px;margin-bottom:16px}
+.errores p{margin:0 0 6px;font-weight:600;color:var(--naranja);font-size:13px}
+.errores ul{margin:0;padding-left:18px;font-size:13px;color:var(--ink)}
+.exito{background:rgba(29,122,68,.08);border-left:3px solid var(--verde);border-radius:12px;
+padding:14px 18px;margin-bottom:16px;font-size:13px;color:var(--verde);font-weight:500}
+.limite{font-size:11px;color:var(--naranja);margin-top:6px;display:block}
+.interruptor{display:flex;align-items:center;gap:10px;margin-bottom:18px}
+.interruptor input{accent-color:var(--azul-fuerte);width:16px;height:16px}
+.interruptor span{font-size:13px}
+
+/* ---------- actividad ---------- */
+.actividad{list-style:none;margin:0;padding:0}
+.actividad li{display:flex;gap:12px;padding:12px 0;border-bottom:1px solid var(--control);font-size:13px}
+.actividad li:last-child{border-bottom:none}
+.actividad .hora{color:var(--slate);font-variant-numeric:tabular-nums;flex:none;width:112px;font-size:12px}
+
+pre{background:#1d1d1f;color:#e8e8ed;border-radius:14px;padding:22px;overflow-x:auto;margin:0;
+font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;line-height:1.65;letter-spacing:0}
+
+/* ---------- acceso ---------- */
+.acceso{min-height:100vh;display:flex;align-items:center;justify-content:center;
+padding:40px 24px;background:var(--mist)}
+.acceso-caja{width:100%;max-width:400px;background:var(--blanco);border:1px solid var(--control);
+border-radius:18px;padding:40px}
+.acceso-caja .logo{font-family:var(--sfd);font-size:17px;font-weight:600;letter-spacing:.228px;margin-bottom:28px}
+.acceso-caja h1{font-family:var(--sfd);font-size:24px;line-height:1.2;letter-spacing:-0.4px;
+font-weight:600;margin:0 0 6px}
+.acceso-caja .sub{font-size:13px;color:var(--slate);margin:0 0 28px}
+.acceso-campos{display:flex;flex-direction:column;gap:16px}
+.acceso .btn-azul{width:100%;justify-content:center;padding:11px 18px;margin-top:20px}
+.aviso{background:rgba(182,68,0,.07);border-left:3px solid var(--naranja);border-radius:10px;
+padding:12px 14px;margin-bottom:22px;font-size:13px;line-height:1.4;color:var(--naranja)}
+.acceso-pie{text-align:center;font-size:11px;color:var(--steel);margin-top:24px;line-height:1.5}
+
+@media (max-width:860px){
+  :root{--lateral:0px}
+  .lateral{position:static;width:100%;border-right:none;border-bottom:1px solid var(--control)}
+  .app{flex-direction:column}.principal{margin-left:0}
+  .menu{display:flex;overflow-x:auto;padding:8px}
+  .menu .grupo{display:none}.menu button{white-space:nowrap}
+  .cabecera,.lienzo{padding:18px 20px}
+  .fila-var{grid-template-columns:1fr}
+}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 """
 
@@ -459,37 +539,48 @@ function nuevaVariable(){
   f.querySelector('.quitar').addEventListener('click',function(){f.remove();});
   c.appendChild(f);
 }
+function irA(id){
+  document.querySelectorAll('.seccion').forEach(function(s){
+    if(s.id==='s-'+id){s.setAttribute('data-activa','');}else{s.removeAttribute('data-activa');}});
+  document.querySelectorAll('.menu button').forEach(function(b){
+    if(b.dataset.ir===id){b.setAttribute('aria-current','page');}else{b.removeAttribute('aria-current');}});
+  document.getElementById('titulo-seccion').textContent=document.querySelector('#s-'+id+' h2').textContent;
+  try{history.replaceState(null,'','#'+id);}catch(e){}
+  window.scrollTo(0,0);
+}
 document.addEventListener('DOMContentLoaded',function(){
+  document.querySelectorAll('.menu button').forEach(function(b){
+    b.addEventListener('click',function(){irA(b.dataset.ir);});});
   document.querySelectorAll('.quitar').forEach(function(b){
     b.addEventListener('click',function(){b.closest('.fila-var').remove();});});
   const a=document.getElementById('agregar'); if(a)a.addEventListener('click',nuevaVariable);
   function modo(){
-    const archivo=document.querySelector('input[name=modo][value=archivo]').checked;
+    const r=document.querySelector('input[name=modo][value=archivo]');
+    if(!r)return; const archivo=r.checked;
     document.getElementById('bloque-enlace').style.display=archivo?'none':'grid';
     document.getElementById('bloque-archivo').style.display=archivo?'block':'none';
   }
-  document.querySelectorAll('input[name=modo]').forEach(function(r){
-    r.addEventListener('change',modo);});
+  document.querySelectorAll('input[name=modo]').forEach(function(r){r.addEventListener('change',modo);});
   modo();
   const chk=document.getElementById('autoscaling'),esc=document.getElementById('bloque-escalado');
-  function sync(){esc.style.opacity=chk.checked?'1':'.45';
+  function sync(){esc.style.opacity=chk.checked?'1':'.5';
     esc.querySelectorAll('input').forEach(function(i){i.disabled=!chk.checked;});}
   if(chk){chk.addEventListener('change',sync);sync();}
+  const inicial=(location.hash||'#resumen').substring(1);
+  irA(document.getElementById('s-'+inicial)?inicial:'resumen');
 });
 """
 
 
-# ============================================================ vistas
 def pagina_acceso(aviso=""):
     bloque = '<div class="aviso">%s</div>' % html.escape(aviso) if aviso else ""
     return """<!DOCTYPE html><html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Acceso — Plataforma PaaS</title><style>%s</style></head><body>
-<div class="globalnav"><span class="marca">PaaS</span><nav><a href="#">Soporte</a></nav></div>
+<title>Acceso — Consola PaaS</title><style>%s</style></head><body>
 <div class="acceso"><div class="acceso-caja">
-  <p class="kicker">Plataforma como servicio</p>
-  <h1>Acceda a su panel.</h1>
-  <p class="sub">Gestione el despliegue de su aplicacion sin administrar servidores.</p>
+  <div class="logo">PaaS Console</div>
+  <h1>Inicie sesion</h1>
+  <p class="sub">Gestione el despliegue de su aplicacion.</p>
   %s
   <form method="post" action="/acceder">
     <div class="acceso-campos">
@@ -498,11 +589,11 @@ def pagina_acceso(aviso=""):
       <label><span class="etiqueta">Contrasena</span>
         <input type="password" name="contrasena" autocomplete="current-password" required></label>
     </div>
-    <button class="pill pill-azul" type="submit">Entrar</button>
+    <button class="btn btn-azul" type="submit">Entrar</button>
   </form>
+  <p class="acceso-pie">Cada cliente accede unicamente a su propio espacio.<br>
+     Las contrasenas se almacenan cifradas con scrypt.</p>
 </div></div>
-<footer><p>Cada cliente accede unicamente a la configuracion de su propio espacio.
-Las contrasenas se almacenan cifradas con scrypt.</p></footer>
 </body></html>""" % (CSS, bloque)
 
 
@@ -512,6 +603,7 @@ def pagina_panel(perfil, d, csrf, errores=None, guardado=False, contenido="",
     e = html.escape
     plan = perfil["plan"]
 
+    # ---------- variables de entorno ----------
     filas = ""
     for v in d["env"]:
         filas += ('<div class="fila-var">'
@@ -525,21 +617,22 @@ def pagina_panel(perfil, d, csrf, errores=None, guardado=False, contenido="",
                  '<label><span class="etiqueta">Valor</span><input type="text" name="envValue" placeholder="produccion"></label>'
                  '<button type="button" class="quitar">Quitar</button></div>')
 
+    # ---------- avisos ----------
     bloque_err = ""
     if errores:
         bloque_err = ('<div class="errores"><p>Revise estos campos</p><ul>'
                       + "".join("<li>%s</li>" % e(x) for x in errores) + "</ul></div>")
-
-    estado = ""
+    bloque_ok = ""
     if guardado and not errores:
-        estado = ('<p class="estado">Configuracion guardada a las %s · el despliegue se aplica en segundos</p>'
-                  % datetime.datetime.now().strftime("%H:%M:%S"))
+        bloque_ok = ('<div class="exito">Configuracion guardada a las %s. '
+                     'El despliegue se aplica en segundos.</div>'
+                     % datetime.datetime.now().strftime("%H:%M:%S"))
 
     bloque_informe = ""
     if informe:
         if informe["tipo"] == "rechazado":
             lineas = "".join("<li>%s</li>" % e(p) for p in informe["problemas"])
-            aviso = ("<p class=\"destacado\">%s</p>" % e(informe["aviso"])) if informe.get("aviso") else ""
+            aviso = ('<p class="destacado">%s</p>' % e(informe["aviso"])) if informe.get("aviso") else ""
             bloque_informe = ('<div class="informe rechazado">'
                               '<p><b>Archivo rechazado</b> &nbsp;·&nbsp; nombre declarado '
                               '<code>%s</code>, contenido real <code>%s</code></p>%s<ul>%s</ul></div>'
@@ -553,119 +646,240 @@ def pagina_panel(perfil, d, csrf, errores=None, guardado=False, contenido="",
                               'La plataforma construira su imagen en los proximos segundos.</p></div>'
                               % (clase, e(str(informe["formato"])), e(str(informe["base"]))))
 
+    # ---------- estado ----------
+    try:
+        marca = os.path.getmtime(perfil["archivo"])
+        actualizado = datetime.datetime.fromtimestamp(marca).strftime("%d/%m/%Y %H:%M")
+    except Exception:
+        actualizado = "sin datos"
+
+    if d["autoscaling"]:
+        rep_txt = "%d – %d" % (d["minReplicas"], d["maxReplicas"])
+        rep_nota = "escalado automatico al %d%% de CPU" % d["targetCPU"]
+    else:
+        rep_txt = str(d["replicaCount"])
+        rep_nota = "replicas fijas"
+
+    def barra(usado, tope, rotulo, unidad=""):
+        pct = int(round(usado * 100.0 / tope)) if tope else 0
+        pct = max(0, min(pct, 100))
+        clase = " alta" if pct >= 80 else ""
+        return ('<div class="cuota"><div class="fila"><span>%s</span>'
+                '<span>%s%s de %s%s &nbsp;·&nbsp; %d%%</span></div>'
+                '<div class="barra"><i class="%s" style="width:%d%%"></i></div></div>'
+                % (rotulo, usado, unidad, tope, unidad, pct, clase.strip(), pct))
+
+    cuotas = (barra(d["maxReplicas"] if d["autoscaling"] else d["replicaCount"],
+                    plan["maxReplicas"], "Replicas")
+              + barra(d["rpm"], plan["maxRpm"], "Peticiones por minuto")
+              + barra(d["conexiones"], plan["maxConexiones"], "Conexiones simultaneas"))
+
+    construccion = ""
+    if str(d["repository"]).startswith("paas/"):
+        construccion = ('<li><span class="hora">%s</span>'
+                        '<span>Imagen construida por la plataforma a partir de su Dockerfile '
+                        '(<code>%s:%s</code>)</span></li>'
+                        % (e(actualizado), e(str(d["repository"])), e(str(d["tag"]))))
+
     return """<!DOCTYPE html><html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Panel de despliegue — %(cliente)s</title><style>%(css)s</style></head><body>
-<div class="globalnav"><span class="marca">PaaS</span>
-<nav><a href="/">Despliegue</a><a href="#previa">Configuracion</a><a href="/salir">Salir</a></nav></div>
+<title>%(app)s — Consola PaaS</title><style>%(css)s</style></head><body>
 <form method="post" action="/guardar" enctype="multipart/form-data">
 <input type="hidden" name="csrf" value="%(csrf)s">
-<div class="localnav">
-  <div><h1>%(cliente)s</h1>
-  <div class="meta">namespace %(ns)s · sesion de %(usuario)s · plan con hasta %(maxrep)d replicas</div></div>
-  <div class="controles"><a class="pill pill-linea" href="/">Descartar</a>
-  <button class="pill pill-azul" type="submit">Guardar y desplegar</button></div>
-</div>
-<section class="hero">
-  <p class="kicker">Plataforma como servicio</p>
-  <h2 class="display">Su aplicacion, sin tocar un servidor.</h2>
-  <p>Complete el formulario y la plataforma se encarga del resto: contenedores, balanceo,
-     escalado automatico y dominio publico. Usted nunca ve un manifiesto.</p>
-  %(estado)s
-</section>
-<section class="banda"><div class="contenedor">
-  <h2>Configuracion</h2>
-  <p class="sub">Estos son los unicos datos que necesitamos. Todo lo demas lo resuelve la plataforma.</p>
-  %(errores)s
-  <div class="tarjeta"><h3>Identidad</h3>
-    <p class="ayuda">Como se llamara su aplicacion dentro de la plataforma.</p>
-    <div class="rejilla">
-      <label><span class="etiqueta">Nombre de la aplicacion</span>
-        <input type="text" name="appName" value="%(appName)s" required></label>
-      <label><span class="etiqueta">Dominio de acceso</span>
-        <input type="text" name="domain" value="%(domain)s" required></label></div></div>
-  <div class="tarjeta"><h3>Imagen del contenedor</h3>
-    <p class="ayuda">Puede indicarnos una imagen ya publicada en un registro, o enviarnos su
-       Dockerfile y nosotros construimos la imagen por usted.</p>
+<div class="app">
 
-    <div class="opciones">
-      <label class="opcion"><input type="radio" name="modo" value="enlace" %(modo_enlace)s>
-        <span><b>Tengo la imagen publicada</b><em>Docker Hub u otro registro</em></span></label>
-      <label class="opcion"><input type="radio" name="modo" value="archivo" %(modo_archivo)s>
-        <span><b>Quiero enviar mi Dockerfile</b><em>La plataforma construye la imagen</em></span></label>
+  <aside class="lateral">
+    <div class="marca">
+      <div class="logo">PaaS Console</div>
+      <div class="sub">Plataforma como servicio</div>
     </div>
-
-    <div id="bloque-enlace" class="rejilla">
-      <label><span class="etiqueta">Repositorio</span>
-        <input type="text" name="repository" value="%(repository)s"></label>
-      <label><span class="etiqueta">Etiqueta</span>
-        <input type="text" name="tag" value="%(tag)s"></label>
+    <div class="cuenta">
+      <div class="nombre">%(cliente)s</div>
+      <div class="ns">%(ns)s</div>
     </div>
+    <nav class="menu">
+      <div class="grupo">Aplicacion</div>
+      <button type="button" data-ir="resumen"><span class="punto"></span>Resumen</button>
+      <button type="button" data-ir="despliegue"><span class="punto"></span>Despliegue</button>
+      <button type="button" data-ir="imagen"><span class="punto"></span>Imagen</button>
+      <div class="grupo">Ajustes</div>
+      <button type="button" data-ir="variables"><span class="punto"></span>Variables de entorno</button>
+      <button type="button" data-ir="limites"><span class="punto"></span>Red y limites</button>
+      <div class="grupo">Registro</div>
+      <button type="button" data-ir="configuracion"><span class="punto"></span>Configuracion</button>
+    </nav>
+    <div class="pie-lateral"><a href="/salir">Cerrar sesion (%(usuario)s)</a></div>
+  </aside>
 
-    <div id="bloque-archivo">
-      <label><span class="etiqueta">Dockerfile o contexto comprimido</span>
-        <input type="file" name="contexto" accept=".tar,.gz,.tgz,.zip,.bz2,.xz,*"></label>
-      <p class="nota-archivo">Admitimos un Dockerfile suelto o un comprimido
-         (<code>.tar.gz</code>, <code>.zip</code>) con su codigo y el Dockerfile en la raiz.
-         La plataforma verifica el contenido real del archivo, no su nombre.</p>
-      %(informe)s
-    </div>
+  <div class="principal">
+    <header class="cabecera">
+      <div>
+        <h1 id="titulo-seccion">Resumen</h1>
+        <div class="ruta">%(app)s &nbsp;·&nbsp; %(dominio)s</div>
+      </div>
+      <div class="acciones-cab">
+        <span class="insignia viva"><span class="luz"></span>En linea</span>
+        <button class="btn btn-azul" type="submit">Guardar y desplegar</button>
+      </div>
+    </header>
 
-    <div class="rejilla" style="margin-top:20px">
-      <label><span class="etiqueta">Puerto de la aplicacion</span>
-        <input type="number" name="containerPort" value="%(containerPort)d" min="1" max="65535"></label></div>
+    <main class="lienzo">
+      %(ok)s
+      %(err)s
+
+      <!-- ============ RESUMEN ============ -->
+      <section class="seccion" id="s-resumen" data-activa>
+        <h2>Resumen</h2>
+        <p class="guia">Estado actual de su aplicacion en la plataforma.</p>
+        <div class="estados">
+          <div class="estado-caja"><div class="rotulo">Replicas</div>
+            <div class="dato">%(rep)s</div><div class="nota">%(repnota)s</div></div>
+          <div class="estado-caja"><div class="rotulo">Imagen</div>
+            <div class="dato chico">%(repo)s:%(tag)s</div>
+            <div class="nota">puerto %(puerto)d</div></div>
+          <div class="estado-caja"><div class="rotulo">Dominio</div>
+            <div class="dato chico">%(dominio)s</div>
+            <div class="nota">enrutado por el balanceador</div></div>
+          <div class="estado-caja"><div class="rotulo">Ultimo cambio</div>
+            <div class="dato chico">%(actualizado)s</div>
+            <div class="nota">%(nvars)d variables de entorno</div></div>
+        </div>
+        <div class="panel">
+          <h3>Consumo de su plan</h3>
+          <p class="ayuda">Lo que tiene contratado frente a los topes de su suscripcion.</p>
+          %(cuotas)s
+        </div>
+        <div class="panel">
+          <h3>Actividad reciente</h3>
+          <ul class="actividad">
+            <li><span class="hora">%(actualizado)s</span><span>Configuracion actualizada desde la consola</span></li>
+            %(construccion)s
+            <li><span class="hora">—</span><span>Aplicacion desplegada en el namespace <code>%(ns)s</code></span></li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- ============ DESPLIEGUE ============ -->
+      <section class="seccion" id="s-despliegue">
+        <h2>Despliegue</h2>
+        <p class="guia">Identidad de su aplicacion y comportamiento del escalado.</p>
+        <div class="panel">
+          <h3>Identidad</h3>
+          <p class="ayuda">Como se llamara su aplicacion y en que direccion respondera.</p>
+          <div class="rejilla">
+            <label><span class="etiqueta">Nombre de la aplicacion</span>
+              <input type="text" name="appName" value="%(app)s" required></label>
+            <label><span class="etiqueta">Dominio de acceso</span>
+              <input type="text" name="domain" value="%(dominio)s" required></label>
+            <label><span class="etiqueta">Puerto de la aplicacion</span>
+              <input type="number" name="containerPort" value="%(puerto)d" min="1" max="65535"></label>
+          </div>
+        </div>
+        <div class="panel">
+          <h3>Escalado</h3>
+          <p class="ayuda">La plataforma ajusta las replicas segun la carga, dentro de los topes de su plan.</p>
+          <div class="interruptor">
+            <input type="checkbox" id="autoscaling" name="autoscaling" %(auto)s>
+            <span>Activar escalado automatico</span></div>
+          <div class="rejilla" id="bloque-escalado">
+            <label><span class="etiqueta">Replicas fijas</span>
+              <input type="number" name="replicaCount" value="%(replicas)d" min="1" max="%(maxrep)d"></label>
+            <label><span class="etiqueta">Minimo</span>
+              <input type="number" name="minReplicas" value="%(minrep)d" min="1" max="%(maxrep)d"></label>
+            <label><span class="etiqueta">Maximo</span>
+              <input type="number" name="maxReplicas" value="%(maxcfg)d" min="1" max="%(maxrep)d">
+              <span class="limite">Su plan permite hasta %(maxrep)d</span></label>
+            <label><span class="etiqueta">Umbral de CPU (%%)</span>
+              <input type="number" name="targetCPU" value="%(cpu)d" min="10" max="95"></label>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ IMAGEN ============ -->
+      <section class="seccion" id="s-imagen">
+        <h2>Imagen</h2>
+        <p class="guia">Indique una imagen publicada en un registro, o envie su Dockerfile
+           y la plataforma construye la imagen por usted.</p>
+        <div class="panel">
+          <h3>Origen de la imagen</h3>
+          <div class="opciones">
+            <label class="opcion"><input type="radio" name="modo" value="enlace" %(m_enlace)s>
+              <span><b>Tengo la imagen publicada</b><em>Docker Hub u otro registro</em></span></label>
+            <label class="opcion"><input type="radio" name="modo" value="archivo" %(m_archivo)s>
+              <span><b>Quiero enviar mi Dockerfile</b><em>La plataforma construye la imagen</em></span></label>
+          </div>
+          <div id="bloque-enlace" class="rejilla">
+            <label><span class="etiqueta">Repositorio</span>
+              <input type="text" name="repository" value="%(repo)s"></label>
+            <label><span class="etiqueta">Etiqueta</span>
+              <input type="text" name="tag" value="%(tag)s"></label>
+          </div>
+          <div id="bloque-archivo">
+            <label><span class="etiqueta">Dockerfile o contexto comprimido</span>
+              <input type="file" name="contexto"></label>
+            <p class="nota-archivo">Admitimos un Dockerfile suelto o un comprimido
+               (<code>.tar.gz</code>, <code>.zip</code>) con su codigo y el Dockerfile en la raiz.
+               La plataforma verifica el contenido real del archivo, no su nombre.</p>
+            %(informe)s
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ VARIABLES ============ -->
+      <section class="seccion" id="s-variables">
+        <h2>Variables de entorno</h2>
+        <p class="guia">Credenciales de base de datos, claves de API y cualquier parametro
+           que su aplicacion lea del entorno.</p>
+        <div class="panel">
+          <div id="variables">%(vars)s</div>
+          <button type="button" id="agregar" class="btn btn-linea">Agregar variable</button>
+        </div>
+      </section>
+
+      <!-- ============ LIMITES ============ -->
+      <section class="seccion" id="s-limites">
+        <h2>Red y limites</h2>
+        <p class="guia">Protegen su aplicacion de picos de trafico. Los topes dependen de su plan.</p>
+        <div class="panel">
+          <h3>Limites de trafico</h3>
+          <div class="rejilla">
+            <label><span class="etiqueta">Peticiones por minuto</span>
+              <input type="number" name="rpm" value="%(rpm)d" min="1" max="%(maxrpm)d">
+              <span class="limite">Maximo %(maxrpm)d</span></label>
+            <label><span class="etiqueta">Conexiones simultaneas</span>
+              <input type="number" name="conexiones" value="%(con)d" min="1" max="%(maxcon)d">
+              <span class="limite">Maximo %(maxcon)d</span></label>
+          </div>
+        </div>
+      </section>
+
+      <!-- ============ CONFIGURACION ============ -->
+      <section class="seccion" id="s-configuracion">
+        <h2>Configuracion</h2>
+        <p class="guia">Asi queda registrada su aplicacion en la plataforma.
+           Es el unico archivo que usted controla.</p>
+        <pre>%(contenido)s</pre>
+      </section>
+    </main>
   </div>
-  <div class="tarjeta"><h3>Escalado</h3>
-    <p class="ayuda">La plataforma ajusta las replicas segun la carga, dentro de los topes de su plan.</p>
-    <div class="interruptor"><input type="checkbox" id="autoscaling" name="autoscaling" %(auto)s>
-      <span>Activar escalado automatico</span></div>
-    <div class="rejilla" id="bloque-escalado">
-      <label><span class="etiqueta">Replicas fijas</span>
-        <input type="number" name="replicaCount" value="%(replicaCount)d" min="1" max="%(maxrep)d"></label>
-      <label><span class="etiqueta">Minimo</span>
-        <input type="number" name="minReplicas" value="%(minReplicas)d" min="1" max="%(maxrep)d"></label>
-      <label><span class="etiqueta">Maximo</span>
-        <input type="number" name="maxReplicas" value="%(maxReplicas)d" min="1" max="%(maxrep)d">
-        <span class="limite">Su plan permite hasta %(maxrep)d</span></label>
-      <label><span class="etiqueta">Umbral de CPU (%%)</span>
-        <input type="number" name="targetCPU" value="%(targetCPU)d" min="10" max="95"></label></div></div>
-  <div class="tarjeta"><h3>Variables de entorno</h3>
-    <p class="ayuda">Credenciales de base de datos, claves de API y cualquier parametro que su
-       aplicacion lea del entorno.</p>
-    <div id="variables">%(env)s</div>
-    <button type="button" id="agregar" class="pill pill-linea">Agregar variable</button></div>
-  <div class="tarjeta"><h3>Limites de trafico</h3>
-    <p class="ayuda">Protegen su aplicacion de picos inesperados. Los topes dependen de su plan.</p>
-    <div class="rejilla">
-      <label><span class="etiqueta">Peticiones por minuto</span>
-        <input type="number" name="rpm" value="%(rpm)d" min="1" max="%(maxrpm)d">
-        <span class="limite">Maximo %(maxrpm)d</span></label>
-      <label><span class="etiqueta">Conexiones simultaneas</span>
-        <input type="number" name="conexiones" value="%(conexiones)d" min="1" max="%(maxcon)d">
-        <span class="limite">Maximo %(maxcon)d</span></label></div></div>
-  <div class="acciones"><button class="pill pill-azul" type="submit">Guardar y desplegar</button>
-    <span class="nota">Los cambios se aplican automaticamente en menos de un minuto.</span></div>
-</div></section></form>
-<section class="previa" id="previa"><div class="contenedor">
-  <h2>Su configuracion</h2>
-  <p class="sub">Asi queda registrada en la plataforma. Es el unico archivo que usted controla.</p>
-  <pre>%(contenido)s</pre></div></section>
-<footer><p>Este panel escribe unicamente su archivo de configuracion. No tiene acceso al cluster,
-a las plantillas de despliegue ni a los datos de otros clientes.</p></footer>
+</div>
+</form>
 <script>%(js)s</script></body></html>""" % {
         "css": CSS, "js": JS, "csrf": e(csrf),
         "cliente": e(perfil["nombre"]), "ns": e(perfil["namespace"]),
         "usuario": e(perfil["usuario"]),
-        "appName": e(str(d["appName"])), "domain": e(str(d["domain"])),
-        "repository": e(str(d["repository"])), "tag": e(str(d["tag"])),
-        "containerPort": d["containerPort"], "replicaCount": d["replicaCount"],
-        "minReplicas": d["minReplicas"], "maxReplicas": d["maxReplicas"],
-        "targetCPU": d["targetCPU"], "rpm": d["rpm"], "conexiones": d["conexiones"],
-        "auto": "checked" if d["autoscaling"] else "", "env": filas,
-        "modo_enlace": "" if modo == "archivo" else "checked",
-        "modo_archivo": "checked" if modo == "archivo" else "",
-        "informe": bloque_informe,
-        "errores": bloque_err, "estado": estado, "contenido": e(contenido),
+        "app": e(str(d["appName"])), "dominio": e(str(d["domain"])),
+        "repo": e(str(d["repository"])), "tag": e(str(d["tag"])),
+        "puerto": d["containerPort"], "replicas": d["replicaCount"],
+        "minrep": d["minReplicas"], "maxcfg": d["maxReplicas"],
+        "cpu": d["targetCPU"], "rpm": d["rpm"], "con": d["conexiones"],
+        "auto": "checked" if d["autoscaling"] else "",
+        "vars": filas, "err": bloque_err, "ok": bloque_ok,
+        "informe": bloque_informe, "contenido": e(contenido),
+        "m_enlace": "" if modo == "archivo" else "checked",
+        "m_archivo": "checked" if modo == "archivo" else "",
+        "rep": rep_txt, "repnota": rep_nota, "actualizado": e(actualizado),
+        "nvars": len(d["env"]), "cuotas": cuotas, "construccion": construccion,
         "maxrep": plan["maxReplicas"], "maxrpm": plan["maxRpm"], "maxcon": plan["maxConexiones"],
     }
 
