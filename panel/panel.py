@@ -112,6 +112,8 @@ def registrar_construccion(perfil, nombre_archivo, datos, informe, etiqueta):
         "formato": informe["formato"],
         "imagen_base": informe["base"],
         "etiqueta": etiqueta,
+        "etiqueta_app": re.sub(r"[^a-z0-9._\-]", "",
+                               str(perfil.get("app", perfil["usuario"])).lower()) or perfil["usuario"],
         "solicitado": datetime.datetime.now().isoformat(timespec="seconds"),
         "cliente": perfil["usuario"],
     }

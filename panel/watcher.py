@@ -12,10 +12,15 @@ Uso:  python3 watcher.py
 """
 
 import os
+import re
 import sys
 import time
 import json
+import shutil
 import hashlib
+import tarfile
+import zipfile
+import tempfile
 import subprocess
 import datetime
 
@@ -30,6 +35,11 @@ CLIENTES = {
     "super-selectos": {"namespace": "super-selectos", "release": "tienda-selectos"},
     "almacenes-siman": {"namespace": "almacenes-siman", "release": "tienda-siman"},
 }
+
+# Construccion de imagenes
+TIEMPO_BUILD = int(os.environ.get("PAAS_TIEMPO_BUILD", "600"))   # 10 minutos
+MEMORIA_BUILD = os.environ.get("PAAS_MEMORIA_BUILD", "1g")
+MINIKUBE = os.environ.get("PAAS_MINIKUBE", "/usr/local/bin/minikube")
 
 # Topes del plan. El watcher vuelve a validarlos: nunca confia en el panel.
 PLANES = {
@@ -114,6 +124,124 @@ def revalidar(cliente, ruta):
     return fallas
 
 
+def extraer_contexto(origen, destino):
+    """
+    Descomprime el contexto del cliente en un directorio temporal.
+    Vuelve a comprobar las rutas: el panel ya lo hizo, pero el watcher
+    no se fia de nada que venga del lado del cliente.
+    """
+    def ruta_segura(nombre):
+        return not (nombre.startswith("/") or ".." in nombre.split("/"))
+
+    if origen.endswith((".tar.gz", ".tgz", ".tar", ".tar.bz2", ".tar.xz")):
+        with tarfile.open(origen) as t:
+            miembros = [m for m in t.getmembers() if ruta_segura(m.name)]
+            if len(miembros) != len(t.getmembers()):
+                raise ValueError("el contexto contiene rutas fuera del directorio")
+            t.extractall(destino, members=miembros)
+    elif origen.endswith(".zip"):
+        with zipfile.ZipFile(origen) as z:
+            nombres = z.namelist()
+            if any(not ruta_segura(n) for n in nombres):
+                raise ValueError("el contexto contiene rutas fuera del directorio")
+            z.extractall(destino)
+    else:
+        shutil.copy(origen, os.path.join(destino, "Dockerfile"))
+
+    # Si el comprimido traia una sola carpeta, usar su interior como contexto
+    entradas = os.listdir(destino)
+    if len(entradas) == 1:
+        dentro = os.path.join(destino, entradas[0])
+        if os.path.isdir(dentro) and os.path.exists(os.path.join(dentro, "Dockerfile")):
+            return dentro
+    if not os.path.exists(os.path.join(destino, "Dockerfile")):
+        raise ValueError("no se encontro el Dockerfile en el contexto")
+    return destino
+
+
+def construir_imagen(cliente, conf, carpeta):
+    """
+    Construye la imagen del cliente y la carga en el cluster.
+
+    El panel deposito el archivo y la solicitud; aqui es donde por fin
+    se ejecuta docker. Este proceso corre como paas-admin, nunca como
+    el usuario del servidor web.
+    """
+    solicitud_ruta = os.path.join(carpeta, "solicitud.json")
+    if not os.path.exists(solicitud_ruta):
+        return None
+    try:
+        with open(solicitud_ruta, "r", encoding="utf-8") as fh:
+            sol = json.load(fh)
+    except Exception as err:
+        registrar("ERROR  %s -> solicitud ilegible: %s" % (cliente, err))
+        return False
+
+    if sol.get("construida"):
+        return None                      # ya se atendio
+
+    origen = os.path.join(carpeta, sol["archivo"])
+    if not os.path.exists(origen):
+        registrar("ERROR  %s -> falta el archivo %s" % (cliente, sol["archivo"]))
+        return False
+
+    app = re.sub(r"[^a-z0-9._\-]", "", str(sol.get("etiqueta_app", cliente)).lower()) or cliente
+    imagen = "paas/%s:%s" % (app, sol["etiqueta"])
+
+    registrar("CONSTRUYENDO  %s -> %s" % (cliente, imagen))
+    registrar("   origen: %s (%s, base %s)"
+              % (sol["nombre_original"], sol["formato"], sol.get("imagen_base")))
+
+    temporal = tempfile.mkdtemp(prefix="paas-build-")
+    try:
+        try:
+            contexto = extraer_contexto(origen, temporal)
+        except Exception as err:
+            registrar("RECHAZADO  %s -> %s" % (cliente, err))
+            return False
+
+        cmd = ["docker", "build",
+               "--tag", imagen,
+               "--memory", MEMORIA_BUILD,
+               "--pull=false",
+               "--file", os.path.join(contexto, "Dockerfile"),
+               contexto]
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=TIEMPO_BUILD)
+        except subprocess.TimeoutExpired:
+            registrar("ERROR  %s -> la construccion excedio %ds" % (cliente, TIEMPO_BUILD))
+            return False
+        if r.returncode != 0:
+            detalle = (r.stderr or r.stdout).strip().splitlines()
+            for linea in detalle[-4:]:
+                registrar("   %s" % linea[:140])
+            registrar("ERROR  %s -> docker build fallo" % cliente)
+            return False
+        registrar("   imagen construida")
+
+        # El cluster usa containerd, no el docker del anfitrion:
+        # hay que inyectar la imagen en los nodos.
+        cargar = [MINIKUBE, "image", "load", imagen]
+        try:
+            r2 = subprocess.run(cargar, capture_output=True, text=True, timeout=300)
+        except subprocess.TimeoutExpired:
+            registrar("ERROR  %s -> la carga en el cluster excedio el tiempo" % cliente)
+            return False
+        if r2.returncode != 0:
+            registrar("ERROR  %s -> no se pudo cargar la imagen: %s"
+                      % (cliente, (r2.stderr or "").strip()[:120]))
+            return False
+        registrar("   imagen cargada en los nodos del cluster")
+
+        sol["construida"] = datetime.datetime.now().isoformat(timespec="seconds")
+        sol["imagen"] = imagen
+        with open(solicitud_ruta, "w", encoding="utf-8") as fh:
+            json.dump(sol, fh, indent=2, ensure_ascii=False)
+        return True
+    finally:
+        shutil.rmtree(temporal, ignore_errors=True)
+
+
 def desplegar(cliente, conf, ruta):
     ns = conf["namespace"]
     release = conf["release"]
@@ -122,6 +250,14 @@ def desplegar(cliente, conf, ruta):
     if fallas:
         registrar("RECHAZADO  %s -> %s" % (cliente, "; ".join(fallas)))
         return False
+
+    # Si el cliente envio un Dockerfile, construir la imagen antes de desplegar
+    carpeta_build = os.path.join(os.path.dirname(ruta), "build")
+    if os.path.isdir(carpeta_build):
+        resultado = construir_imagen(cliente, conf, carpeta_build)
+        if resultado is False:
+            registrar("ABORTADO  %s -> no se desplegara sin imagen" % cliente)
+            return False
 
     cmd = [
         "helm", "upgrade", "--install", release, CHART,
