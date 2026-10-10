@@ -235,7 +235,7 @@
     {
       "id": 5,
       "type": "stat",
-      "title": "Disco ocupado",
+      "title": "Disco contratado",
       "description": "Uso real de los volúmenes persistentes",
       "datasource": {
         "type": "prometheus",
@@ -266,10 +266,10 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "sum(kubelet_volume_stats_used_bytes{namespace=~\"$namespace\"})",
+          "expr": "sum(kube_persistentvolumeclaim_resource_requests_storage_bytes{namespace=~\"$namespace\"})",
           "legendFormat": "bytes",
-          "range": true,
-          "instant": false,
+          "range": false,
+          "instant": true,
           "refId": "A"
         }
       ],
@@ -462,7 +462,7 @@
     {
       "id": 8,
       "type": "timeseries",
-      "title": "Disco usado por inquilino",
+      "title": "Disco contratado por inquilino",
       "description": "kubelet_volume_stats_used_bytes por namespace",
       "datasource": {
         "type": "prometheus",
@@ -521,7 +521,7 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "sum(kubelet_volume_stats_used_bytes{namespace=~\"$namespace\"}) by (namespace, persistentvolumeclaim)",
+          "expr": "sum(kube_persistentvolumeclaim_resource_requests_storage_bytes{namespace=~\"$namespace\"}) by (namespace, persistentvolumeclaim)",
           "legendFormat": "{{namespace}} · {{persistentvolumeclaim}}",
           "range": true,
           "instant": false,
@@ -547,7 +547,7 @@
     {
       "id": 9,
       "type": "timeseries",
-      "title": "Ocupación del volumen (%)",
+      "title": "Escritura en disco por inquilino",
       "description": "Porcentaje usado de cada volumen contratado",
       "datasource": {
         "type": "prometheus",
@@ -565,7 +565,7 @@
             "mode": "palette-classic"
           },
           "mappings": [],
-          "unit": "percent",
+          "unit": "Bps",
           "custom": {
             "axisBorderShow": false,
             "axisCenteredZero": false,
@@ -596,7 +596,6 @@
               "mode": "off"
             }
           },
-          "max": 100,
           "min": 0
         },
         "overrides": []
@@ -608,8 +607,8 @@
             "uid": "${datasource}"
           },
           "editorMode": "code",
-          "expr": "100 * sum(kubelet_volume_stats_used_bytes{namespace=~\"$namespace\"}) by (namespace, persistentvolumeclaim) / sum(kubelet_volume_stats_capacity_bytes{namespace=~\"$namespace\"}) by (namespace, persistentvolumeclaim)",
-          "legendFormat": "{{namespace}} · {{persistentvolumeclaim}}",
+          "expr": "sum(rate(container_fs_writes_bytes_total{pod!=\"\",namespace=~\"$namespace\"}[5m])) by (namespace)",
+          "legendFormat": "{{namespace}}",
           "range": true,
           "instant": false,
           "refId": "A"
@@ -959,7 +958,7 @@
     {
       "id": 15,
       "type": "timeseries",
-      "title": "Tráfico de red por nodo (node-exporter)",
+      "title": "Trafico de red por nodo (node-exporter)",
       "description": "cAdvisor ya no publica red por inquilino en Kubernetes 1.33+",
       "datasource": {
         "type": "prometheus",
