@@ -1,0 +1,11 @@
+[Unit]
+Description=Consulta el repositorio cada minuto
+
+[Timer]
+OnBootSec=90s
+OnUnitActiveSec=60s
+AccuracySec=10s
+Unit=paas-sync.service
+
+[Install]
+WantedBy=timers.target

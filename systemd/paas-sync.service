@@ -1,0 +1,13 @@
+[Unit]
+Description=Sincroniza el PaaS con el repositorio y despliega los cambios
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+Environment=PAAS_REPO=/home/admin1/paas-multitenant
+Environment=PAAS_RAMA=main
+Environment=PAAS_LOG=/var/log/paas-sync.log
+ExecStart=/home/admin1/paas-multitenant/scripts/sincronizador.sh
+TimeoutStartSec=300
