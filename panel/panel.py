@@ -430,293 +430,613 @@ def validar(form, plan, actuales=None):
 
 
 # ============================================================ estilos
-CSS = """
+# Sistema visual: DESIGN.md (estilo Apple). Lienzo #f5f5f7, tarjetas
+# blancas de 28px sin sombra, controles en pildora y un solo azul de accion.
+CSS = r"""
 :root{--blanco:#fff;--mist:#f5f5f7;--frost:#fafafc;--hairline:#d6d6d6;
 --control:#e6e6e8;--ink:#1d1d1f;--slate:#707070;--steel:#86868b;
 --azul:#0066cc;--azul-fuerte:#0071e3;--naranja:#b64400;--verde:#1d7a44;
+--naranja-fondo:#fff4ee;--verde-fondo:#eef7f1;
 --sfd:'SF Pro Display',ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
 --sft:'SF Pro Text',ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
---lateral:252px}
+--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+--lateral:260px;--r-tarjeta:28px;--r-campo:980px;--r-nav:12px}
 *{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+[hidden]{display:none!important}
 body{margin:0;background:var(--mist);color:var(--ink);font-family:var(--sft);
-font-size:14px;line-height:1.43;letter-spacing:-0.224px;-webkit-font-smoothing:antialiased}
+font-size:14px;line-height:1.43;letter-spacing:-.224px;-webkit-font-smoothing:antialiased}
 a{color:var(--azul);text-decoration:none}
-code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.92em;
-background:var(--mist);border-radius:6px;padding:1px 6px}
+code{font-family:var(--mono);font-size:.9em;background:var(--mist);border-radius:6px;padding:1px 6px;letter-spacing:0}
+svg{flex:none}
 
 /* ---------- estructura ---------- */
 .app{display:flex;min-height:100vh}
-.lateral{width:var(--lateral);flex:none;background:var(--blanco);
-border-right:1px solid var(--control);display:flex;flex-direction:column;
-position:fixed;inset:0 auto 0 0;z-index:40}
+.lateral{width:var(--lateral);flex:none;background:var(--frost);border-right:1px solid var(--control);
+display:flex;flex-direction:column;position:fixed;inset:0 auto 0 0;z-index:40}
 .principal{margin-left:var(--lateral);flex:1;min-width:0;display:flex;flex-direction:column}
 
 /* ---------- barra lateral ---------- */
-.marca{padding:20px 24px 16px;border-bottom:1px solid var(--control)}
-.marca .logo{font-family:var(--sfd);font-size:17px;font-weight:600;letter-spacing:.228px}
-.marca .sub{font-size:11px;letter-spacing:-0.12px;color:var(--slate);margin-top:2px}
-.cuenta{padding:16px 24px;border-bottom:1px solid var(--control)}
-.cuenta .nombre{font-size:14px;font-weight:600;letter-spacing:-0.224px}
-.cuenta .ns{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;
-color:var(--slate);margin-top:3px}
-.menu{padding:12px 12px;flex:1;overflow-y:auto}
-.menu .grupo{font-size:10px;letter-spacing:.04em;text-transform:uppercase;color:var(--steel);
-padding:14px 12px 6px;font-weight:600}
-.menu a{display:flex;align-items:center;gap:10px;font-size:14px;letter-spacing:-0.224px;
-color:var(--ink);padding:9px 12px;border-radius:10px;text-decoration:none}
-.menu a:hover{background:var(--mist)}
-.menu a[aria-current=page]{background:var(--mist);font-weight:600}
-.menu a .punto{width:6px;height:6px;border-radius:50%;background:transparent;flex:none}
-.menu a[aria-current=page] .punto{background:var(--azul-fuerte)}
-.pie-lateral{padding:16px 24px;border-top:1px solid var(--control)}
-.pie-lateral a{font-size:12px;letter-spacing:-0.12px;color:var(--slate)}
-.pie-lateral a:hover{color:var(--ink)}
+.marca{display:flex;align-items:center;gap:12px;padding:24px 24px 20px}
+.sello{width:32px;height:32px;border-radius:9px;background:var(--ink);color:#fff;display:grid;
+place-items:center;font-family:var(--sfd);font-weight:600;font-size:16px;letter-spacing:0;flex:none}
+.marca .logo{font-family:var(--sfd);font-size:17px;line-height:1.1;font-weight:600;letter-spacing:-.2px}
+.marca .sub{font-size:11px;color:var(--slate);letter-spacing:-.08px;margin-top:3px}
+.cuenta{margin:0 16px 4px;padding:12px 14px;background:var(--blanco);border-radius:16px;
+box-shadow:0 0 0 1px var(--control)}
+.cuenta .nombre{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cuenta .ns{font-family:var(--mono);font-size:11px;color:var(--slate);margin-top:2px;letter-spacing:0;
+white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.menu{padding:4px 12px 12px;flex:1;overflow-y:auto}
+.menu .grupo{font-size:11px;font-weight:600;color:var(--steel);letter-spacing:-.08px;padding:18px 12px 6px}
+.menu a{display:flex;align-items:center;gap:12px;width:100%;background:none;border:0;
+font-family:var(--sft);font-size:14px;letter-spacing:-.224px;color:var(--ink);padding:9px 12px;
+border-radius:var(--r-nav);cursor:pointer;text-align:left;transition:background .15s}
+.menu a svg{color:var(--slate);transition:color .15s}
+.menu a:hover{background:rgba(0,0,0,.04)}
+.menu a[aria-current=page]{background:var(--blanco);box-shadow:0 0 0 1px var(--control);font-weight:600}
+.menu a[aria-current=page] svg{color:var(--azul-fuerte)}
+.pie-lateral{padding:12px;border-top:1px solid var(--control)}
+.pie-lateral a{display:flex;align-items:center;gap:12px;padding:9px 12px;border-radius:var(--r-nav);
+font-size:13px;color:var(--slate);transition:background .15s,color .15s}
+.pie-lateral a:hover{background:rgba(0,0,0,.04);color:var(--ink)}
 
 /* ---------- cabecera ---------- */
-.cabecera{background:var(--blanco);border-bottom:1px solid var(--control);
-padding:18px 32px;display:flex;align-items:center;justify-content:space-between;
-gap:16px;position:sticky;top:0;z-index:30}
-.cabecera h1{font-family:var(--sfd);font-size:21px;line-height:1.2;letter-spacing:.231px;
-font-weight:600;margin:0}
-.cabecera .ruta{font-size:12px;letter-spacing:-0.12px;color:var(--slate);margin-top:3px}
-.acciones-cab{display:flex;align-items:center;gap:12px}
+.cabecera{position:sticky;top:0;z-index:30;display:flex;align-items:center;justify-content:space-between;
+gap:16px;min-height:64px;padding:12px 40px;background:rgba(250,250,252,.82);
+-webkit-backdrop-filter:saturate(180%) blur(20px);backdrop-filter:saturate(180%) blur(20px);
+border-bottom:1px solid var(--control)}
+.cabecera>div:first-child{min-width:0}
+.cabecera h1{font-family:var(--sfd);font-size:19px;line-height:1.21;font-weight:600;letter-spacing:.228px;margin:0}
+.cabecera .ruta{font-size:12px;color:var(--slate);letter-spacing:-.12px;margin-top:2px;
+white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.acciones-cab{display:flex;align-items:center;gap:20px;flex:none}
+.en-linea{display:inline-flex;align-items:center;gap:8px;font-size:12px;color:var(--slate);letter-spacing:-.12px}
+.en-linea i{width:8px;height:8px;border-radius:50%;background:var(--verde);box-shadow:0 0 0 3px rgba(29,122,68,.16)}
+.cambios{display:none;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--naranja);letter-spacing:-.12px}
+.cambios i{width:6px;height:6px;border-radius:50%;background:var(--naranja)}
+.cambios.visible{display:inline-flex}
 
 /* ---------- contenido ---------- */
-.lienzo{padding:32px;flex:1}
-.seccion{display:none;max-width:860px}
-.seccion[data-activa]{display:block}
-.seccion>h2{font-family:var(--sfd);font-size:24px;line-height:1.17;font-weight:600;margin:0 0 6px}
-.seccion>.guia{font-size:14px;line-height:1.43;color:var(--slate);margin:0 0 24px;max-width:62ch}
+.lienzo{padding:48px 40px 80px;flex:1}
+.seccion{max-width:920px;animation:entrar .28s ease}
+@keyframes entrar{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.seccion>h2{font-family:var(--sfd);font-size:40px;line-height:1.1;font-weight:600;letter-spacing:-.4px;margin:0 0 10px}
+.seccion>.guia{font-size:17px;line-height:1.47;letter-spacing:-.374px;color:var(--slate);margin:0 0 36px;max-width:60ch}
 
-.panel{background:var(--blanco);border:1px solid var(--control);border-radius:14px;
-padding:24px;margin-bottom:16px}
-.panel h3{font-size:15px;font-weight:600;letter-spacing:-0.224px;margin:0 0 4px}
-.panel .ayuda{font-size:13px;line-height:1.38;color:var(--slate);margin:0 0 20px}
+.panel{background:var(--blanco);border-radius:var(--r-tarjeta);padding:28px;margin-bottom:20px}
+.panel h3{font-family:var(--sfd);font-size:21px;line-height:1.2;font-weight:600;letter-spacing:.231px;margin:0 0 6px}
+.panel .ayuda{font-size:14px;line-height:1.43;color:var(--slate);margin:0 0 24px}
 
-.rejilla{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px}
-label{display:block}
-.etiqueta{font-size:12px;letter-spacing:-0.12px;color:var(--slate);display:block;margin-bottom:6px}
-input[type=text],input[type=password],input[type=number]{width:100%;background:var(--blanco);
-color:var(--ink);border:1px solid var(--hairline);border-radius:9px;padding:9px 12px;
-font-family:var(--sft);font-size:14px;letter-spacing:-0.224px}
-input:focus{outline:none;border-color:var(--azul-fuerte);box-shadow:0 0 0 3px rgba(0,113,227,.15)}
-input:disabled{background:var(--mist);color:var(--steel)}
+/* ---------- campos ---------- */
+.rejilla{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:20px}
+.campo{display:block;min-width:0}
+.etiqueta{display:block;font-size:12px;font-weight:600;letter-spacing:-.12px;color:var(--ink);margin:0 0 8px 18px}
+.pista,.msg{display:block;font-size:12px;line-height:1.33;letter-spacing:-.12px;margin:8px 18px 0}
+.pista{color:var(--slate)}
+.msg{color:var(--naranja);font-weight:500}
+.campo.invalido .pista{display:none}
+input[type=text],input[type=password],input[type=number]{width:100%;height:44px;margin:0;
+background:var(--blanco);color:var(--ink);border:1px solid var(--hairline);border-radius:var(--r-campo);
+padding:0 18px;font-family:var(--sft);font-size:15px;letter-spacing:-.24px;
+-webkit-appearance:none;appearance:none;transition:border-color .15s,box-shadow .15s,background .15s}
+input::placeholder{color:var(--steel);opacity:1}
+input:hover{border-color:var(--steel)}
+input:focus{outline:none;border-color:var(--azul-fuerte);box-shadow:0 0 0 4px rgba(0,113,227,.16)}
+input[type=number]{font-variant-numeric:tabular-nums;-moz-appearance:textfield}
+input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.campo.invalido input{border-color:var(--naranja);background:var(--naranja-fondo)}
+.campo.invalido input:focus{box-shadow:0 0 0 4px rgba(182,68,0,.14)}
+
+.interruptor{display:inline-flex;align-items:center;gap:12px;margin-bottom:24px;cursor:pointer}
+.interruptor span{font-size:15px;font-weight:500;letter-spacing:-.24px}
+input[role=switch]{-webkit-appearance:none;appearance:none;width:44px;height:26px;margin:0;flex:none;
+border-radius:9999px;background:var(--control);position:relative;cursor:pointer;transition:background .2s}
+input[role=switch]::before{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;
+border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.18);transition:transform .2s}
+input[role=switch]:checked{background:var(--azul-fuerte)}
+input[role=switch]:checked::before{transform:translateX(18px)}
+input[role=switch]:focus-visible{outline:2px solid var(--azul-fuerte);outline-offset:3px}
+.bloque{transition:opacity .2s}
+.bloque+.bloque{margin-top:24px;padding-top:24px;border-top:1px solid var(--control)}
+.bloque .titulo-bloque{font-size:13px;font-weight:600;margin:0 0 14px}
+.bloque.inactivo{opacity:.45}
+.bloque.inactivo:focus-within{opacity:1}
 
 /* ---------- estado ---------- */
-.estados{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:16px;margin-bottom:16px}
-.estado-caja{background:var(--blanco);border:1px solid var(--control);border-radius:14px;padding:20px}
-.estado-caja .rotulo{font-size:11px;letter-spacing:.02em;text-transform:uppercase;
-color:var(--steel);font-weight:600;margin-bottom:8px}
-.estado-caja .dato{font-family:var(--sfd);font-size:26px;line-height:1.1;font-weight:600;
-letter-spacing:-0.5px;word-break:break-word}
-.estado-caja .dato.chico{font-size:15px;letter-spacing:-0.224px;font-family:var(--sft)}
-.estado-caja .nota{font-size:12px;color:var(--slate);margin-top:6px}
-
-.insignia{display:inline-flex;align-items:center;gap:6px;border-radius:9999px;
-padding:5px 12px;font-size:12px;letter-spacing:-0.12px;font-weight:600}
-.insignia .luz{width:7px;height:7px;border-radius:50%;flex:none}
-.insignia.viva{background:rgba(29,122,68,.1);color:var(--verde)}
-.insignia.viva .luz{background:var(--verde)}
-.insignia.gris{background:var(--mist);color:var(--slate)}
-.insignia.gris .luz{background:var(--steel)}
+.estados{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:20px;margin-bottom:20px}
+.estado-caja{background:var(--blanco);border-radius:var(--r-tarjeta);padding:24px 28px;min-width:0}
+.estado-caja .rotulo{font-size:12px;font-weight:600;color:var(--slate);letter-spacing:-.12px;margin-bottom:14px}
+.estado-caja .dato{font-family:var(--sfd);font-size:40px;line-height:1;font-weight:600;letter-spacing:-.4px;
+font-variant-numeric:tabular-nums}
+.estado-caja .dato.chico{font-family:var(--sft);font-size:17px;line-height:1.3;letter-spacing:-.374px;word-break:break-all}
+.estado-caja .nota{font-size:12px;color:var(--slate);letter-spacing:-.12px;margin-top:10px}
 
 /* ---------- barras de cuota ---------- */
-.cuota{margin-bottom:18px}
-.cuota:last-child{margin-bottom:0}
-.cuota .fila{display:flex;justify-content:space-between;font-size:13px;margin-bottom:7px}
-.cuota .fila span:last-child{color:var(--slate);font-variant-numeric:tabular-nums}
-.barra{height:6px;background:var(--control);border-radius:9999px;overflow:hidden}
+.cuota{margin-bottom:20px}.cuota:last-child{margin-bottom:0}
+.cuota .fila{display:flex;justify-content:space-between;gap:12px;font-size:14px;margin-bottom:8px}
+.cuota .fila span:last-child{color:var(--slate);font-variant-numeric:tabular-nums;font-size:13px}
+.barra{height:8px;background:var(--mist);border-radius:9999px;overflow:hidden}
 .barra i{display:block;height:100%;background:var(--azul-fuerte);border-radius:9999px}
 .barra i.alta{background:var(--naranja)}
 
 /* ---------- botones ---------- */
-.btn{border-radius:9999px;font-size:13px;line-height:1;letter-spacing:-0.12px;padding:10px 18px;
-border:none;cursor:pointer;font-family:var(--sft);display:inline-flex;align-items:center;gap:8px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:36px;padding:0 20px;
+border-radius:9999px;border:0;font-family:var(--sft);font-size:14px;letter-spacing:-.224px;
+cursor:pointer;white-space:nowrap;transition:background .15s,border-color .15s,opacity .15s}
 .btn-azul{background:var(--azul-fuerte);color:#fff;font-weight:500}
-.btn-azul:hover{background:#0077ed}
-.btn-linea{background:transparent;color:var(--ink);border:1px solid var(--hairline)}
-.btn-linea:hover{border-color:var(--steel)}
-.btn-texto{background:none;border:none;color:var(--azul);cursor:pointer;font-size:13px;
-font-family:var(--sft);padding:0}
-.btn:focus-visible,.menu a:focus-visible{outline:2px solid var(--azul-fuerte);outline-offset:2px}
+.btn-azul:hover{background:#0077ed}.btn-azul:active{background:#006edb}
+.btn-linea{background:transparent;color:var(--ink);border:1px solid var(--steel)}
+.btn-linea:hover{background:var(--mist)}
+.btn[disabled]{opacity:.5;cursor:default}
+.btn .giro{display:none;width:14px;height:14px;border:2px solid rgba(255,255,255,.4);
+border-top-color:#fff;border-radius:50%;animation:girar .7s linear infinite}
+.btn.cargando .giro{display:inline-block}
+@keyframes girar{to{transform:rotate(360deg)}}
+.btn:focus-visible,.menu a:focus-visible,.quitar:focus-visible,.mostrar:focus-visible,
+.pie-lateral a:focus-visible{outline:2px solid var(--azul-fuerte);outline-offset:2px}
 
 /* ---------- variables ---------- */
-.fila-var{display:grid;grid-template-columns:1fr 1fr auto;gap:12px;align-items:end;margin-bottom:12px}
-.quitar{background:none;border:none;color:var(--azul);cursor:pointer;font-size:13px;
-font-family:var(--sft);padding:9px 2px}
+.cabeza-vars,.fila-var{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr) 44px;gap:12px}
+.cabeza-vars{margin-bottom:8px}
+.cabeza-vars span{font-size:12px;font-weight:600;letter-spacing:-.12px;padding-left:18px}
+.fila-var{align-items:start;margin-bottom:12px}
+.fila-var input[name=envName]{font-family:var(--mono);font-size:13px;letter-spacing:0}
+.quitar{width:44px;height:44px;border-radius:50%;border:0;background:transparent;color:var(--steel);
+cursor:pointer;display:grid;place-items:center;transition:background .15s,color .15s}
+.quitar:hover{background:var(--naranja-fondo);color:var(--naranja)}
+.pie-vars{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:20px}
+.contador{font-size:12px;color:var(--slate);font-variant-numeric:tabular-nums}
+.acciones{display:flex;justify-content:flex-end;margin-top:8px}
+a.btn{text-decoration:none}
 
-/* ---------- opciones de imagen ---------- */
-.opciones{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-bottom:20px}
-.opcion{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--hairline);
-border-radius:12px;padding:14px 16px;cursor:pointer}
-.opcion:hover{border-color:var(--steel)}
-.opcion:has(input:checked){border-color:var(--azul-fuerte);background:rgba(0,113,227,.04)}
-.opcion input{accent-color:var(--azul-fuerte);width:16px;height:16px;margin-top:2px;flex:none}
-.opcion b{display:block;font-size:13px;font-weight:600}
+/* ---------- origen de la imagen ---------- */
+.opciones{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-bottom:24px}
+.opcion{display:flex;gap:12px;align-items:flex-start;border-radius:20px;padding:18px 20px;cursor:pointer;
+box-shadow:0 0 0 1px var(--hairline);transition:box-shadow .15s,background .15s}
+.opcion:hover{box-shadow:0 0 0 1px var(--steel)}
+.opcion:has(input:checked){box-shadow:0 0 0 2px var(--azul-fuerte);background:rgba(0,113,227,.03)}
+.opcion input{accent-color:var(--azul-fuerte);width:18px;height:18px;margin:1px 0 0;flex:none}
+.opcion b{display:block;font-size:14px;font-weight:600}
 .opcion em{display:block;font-style:normal;font-size:12px;color:var(--slate);margin-top:2px}
-input[type=file]{width:100%;background:var(--mist);border:1px dashed var(--steel);
-border-radius:12px;padding:18px;font-family:var(--sft);font-size:13px}
-.nota-archivo{font-size:12px;line-height:1.4;color:var(--slate);margin:12px 0 0}
+.zona{position:relative;display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;
+border:1.5px dashed var(--steel);border-radius:20px;background:var(--frost);padding:32px 24px;
+cursor:pointer;transition:border-color .15s,background .15s}
+.zona svg{color:var(--steel);margin-bottom:6px}
+.zona:hover,.zona.encima{border-color:var(--azul-fuerte);background:rgba(0,113,227,.04)}
+.zona:focus-within{border-color:var(--azul-fuerte);box-shadow:0 0 0 4px rgba(0,113,227,.16)}
+.zona input[type=file]{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+.zona .titulo{font-size:15px;font-weight:600;letter-spacing:-.24px}
+.zona .titulo u{color:var(--azul);text-decoration:none}
+.zona .detalle{font-size:12px;color:var(--slate)}
+.zona .elegido{margin-top:10px;font-family:var(--mono);font-size:12px;letter-spacing:0;
+background:var(--blanco);border-radius:9999px;padding:6px 14px;box-shadow:0 0 0 1px var(--control)}
+.campo.invalido .zona{border-color:var(--naranja);background:var(--naranja-fondo)}
+.nota-archivo{font-size:13px;line-height:1.43;color:var(--slate);margin:16px 0 0}
 
 /* ---------- avisos ---------- */
-.informe{border-radius:12px;padding:16px 18px;margin-top:18px;font-size:13px;line-height:1.4}
+.errores,.exito,.informe{border-radius:20px;padding:18px 22px;font-size:14px;line-height:1.43;margin-bottom:20px}
+.errores{background:var(--naranja-fondo)}
+.errores p{margin:0 0 6px;font-weight:600;color:var(--naranja)}
+.errores ul{margin:0;padding-left:18px}
+.errores>span{color:var(--ink)}
+.exito{background:var(--verde-fondo);color:var(--verde);font-weight:500}
+.informe{margin:20px 0 0}
 .informe p{margin:0 0 6px}.informe p:last-child{margin-bottom:0}
 .informe ul{margin:8px 0 0;padding-left:18px}
 .informe .destacado{font-weight:600}
-.informe.aceptado{background:rgba(0,113,227,.06);border-left:3px solid var(--azul-fuerte)}
-.informe.rechazado{background:rgba(182,68,0,.07);border-left:3px solid var(--naranja);color:var(--naranja)}
-.errores{background:rgba(182,68,0,.07);border-left:3px solid var(--naranja);border-radius:12px;
-padding:16px 18px;margin-bottom:16px}
-.errores p{margin:0 0 6px;font-weight:600;color:var(--naranja);font-size:13px}
-.errores ul{margin:0;padding-left:18px;font-size:13px;color:var(--ink)}
-.exito{background:rgba(29,122,68,.08);border-left:3px solid var(--verde);border-radius:12px;
-padding:14px 18px;margin-bottom:16px;font-size:13px;color:var(--verde);font-weight:500}
-.limite{font-size:11px;color:var(--naranja);margin-top:6px;display:block}
-.acciones{display:flex;gap:12px;align-items:center;margin-top:4px}
-.interruptor{display:flex;align-items:center;gap:10px;margin-bottom:18px}
-.interruptor input{accent-color:var(--azul-fuerte);width:16px;height:16px}
-.interruptor span{font-size:13px}
+.informe.aceptado{background:rgba(0,113,227,.06)}
+.informe.rechazado{background:var(--naranja-fondo);color:var(--naranja)}
 
 /* ---------- actividad ---------- */
 .actividad{list-style:none;margin:0;padding:0}
-.actividad li{display:flex;gap:12px;padding:12px 0;border-bottom:1px solid var(--control);font-size:13px}
-.actividad li:last-child{border-bottom:none}
-.actividad .hora{color:var(--slate);font-variant-numeric:tabular-nums;flex:none;width:112px;font-size:12px}
+.actividad li{display:flex;gap:16px;padding:14px 0;border-bottom:1px solid var(--control);font-size:14px}
+.actividad li:first-child{padding-top:0}
+.actividad li:last-child{border-bottom:0;padding-bottom:0}
+.actividad .hora{color:var(--slate);font-variant-numeric:tabular-nums;flex:none;width:120px;font-size:13px}
 
-pre{background:#1d1d1f;color:#e8e8ed;border-radius:14px;padding:22px;overflow-x:auto;margin:0;
-font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12.5px;line-height:1.65;letter-spacing:0}
+pre{background:var(--ink);color:#e8e8ed;border-radius:20px;padding:28px;overflow-x:auto;margin:0;
+font-family:var(--mono);font-size:12.5px;line-height:1.7;letter-spacing:0}
 
 /* ---------- acceso ---------- */
-.acceso{min-height:100vh;display:flex;align-items:center;justify-content:center;
-padding:40px 24px;background:var(--mist)}
-.acceso-caja{width:100%;max-width:400px;background:var(--blanco);border:1px solid var(--control);
-border-radius:18px;padding:40px}
-.acceso-caja .logo{font-family:var(--sfd);font-size:17px;font-weight:600;letter-spacing:.228px;margin-bottom:28px}
-.acceso-caja h1{font-family:var(--sfd);font-size:24px;line-height:1.2;letter-spacing:-0.4px;
-font-weight:600;margin:0 0 6px}
-.acceso-caja .sub{font-size:13px;color:var(--slate);margin:0 0 28px}
-.acceso-campos{display:flex;flex-direction:column;gap:16px}
-.acceso .btn-azul{width:100%;justify-content:center;padding:11px 18px;margin-top:20px}
-.aviso{background:rgba(182,68,0,.07);border-left:3px solid var(--naranja);border-radius:10px;
-padding:12px 14px;margin-bottom:22px;font-size:13px;line-height:1.4;color:var(--naranja)}
-.acceso-pie{text-align:center;font-size:11px;color:var(--steel);margin-top:24px;line-height:1.5}
+.acceso{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;
+padding:40px 16px;background:var(--mist)}
+.acceso-caja{width:100%;max-width:420px;background:var(--blanco);border-radius:var(--r-tarjeta);padding:44px 40px 40px}
+.acceso-caja .sello{width:44px;height:44px;border-radius:12px;font-size:21px;margin-bottom:28px}
+.acceso-caja h1{font-family:var(--sfd);font-size:28px;line-height:1.14;font-weight:600;letter-spacing:-.2px;margin:0 0 8px}
+.acceso-caja .sub{font-size:15px;color:var(--slate);letter-spacing:-.24px;margin:0 0 32px}
+.acceso-campos{display:flex;flex-direction:column;gap:20px}
+.clave{position:relative}
+.clave input{padding-right:92px}
+.mostrar{position:absolute;right:6px;top:6px;height:32px;padding:0 14px;border-radius:9999px;border:0;
+background:transparent;color:var(--azul);font-family:var(--sft);font-size:13px;cursor:pointer}
+.mostrar:hover{background:var(--mist)}
+.pista.mayus{color:var(--naranja)}
+.acceso .btn-azul{width:100%;height:44px;font-size:15px;margin-top:28px}
+.aviso{background:var(--naranja-fondo);border-radius:14px;padding:12px 16px;margin-bottom:24px;
+font-size:13px;line-height:1.4;color:var(--naranja)}
+.acceso-pie{text-align:center;font-size:12px;color:var(--steel);margin:24px 0 0;line-height:1.5}
 
-@media (max-width:860px){
+@media (max-width:900px){
   :root{--lateral:0px}
-  .lateral{position:static;width:100%;border-right:none;border-bottom:1px solid var(--control)}
-  .app{flex-direction:column}.principal{margin-left:0}
-  .menu{display:flex;overflow-x:auto;padding:8px}
-  .menu .grupo{display:none}.menu a{white-space:nowrap}
-  .cabecera,.lienzo{padding:18px 20px}
-  .fila-var{grid-template-columns:1fr}
+  .app{flex-direction:column}
+  .lateral{position:static;width:100%;border-right:0;border-bottom:1px solid var(--control)}
+  .principal{margin-left:0}
+  .marca{padding:16px}.cuenta,.menu .grupo{display:none}
+  .menu{display:flex;gap:4px;overflow-x:auto;padding:0 12px 12px}
+  .menu a{width:auto;white-space:nowrap}
+  .pie-lateral{display:none}
+  .cabecera{padding:10px 16px;flex-wrap:wrap}
+  .acciones-cab .btn{display:none}
+  .en-linea{display:none}
+  .lienzo{padding:28px 16px 64px}
+  .seccion>h2{font-size:28px}
+  .seccion>.guia{font-size:15px;margin-bottom:24px}
+  .panel{padding:22px;border-radius:22px}
+  .estado-caja{border-radius:22px}
+  .cabeza-vars{display:none}
+  .fila-var{grid-template-columns:minmax(0,1fr) 44px;padding-bottom:12px;border-bottom:1px solid var(--control)}
+  .fila-var .campo:nth-child(2){grid-row:2}
+  .actividad .hora{width:96px}
 }
-@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 """
 
-JS = """
-function nuevaVariable(){
-  const c=document.getElementById('variables');const f=document.createElement('div');
-  f.className='fila-var';
-  f.innerHTML='<label><span class="etiqueta">Nombre</span><input type="text" name="envName" placeholder="API_URL"></label>'
-   +'<label><span class="etiqueta">Valor</span><input type="text" name="envValue" placeholder="https://api.ejemplo.sv"></label>'
-   +'<button type="button" class="quitar">Quitar</button>';
-  f.querySelector('.quitar').addEventListener('click',function(){f.remove();});
-  c.appendChild(f);
-}
-document.addEventListener('DOMContentLoaded',function(){
-  document.querySelectorAll('.quitar').forEach(function(b){
-    b.addEventListener('click',function(){b.closest('.fila-var').remove();});});
-  const a=document.getElementById('agregar'); if(a)a.addEventListener('click',nuevaVariable);
-  function modo(){
-    const r=document.querySelector('input[name=modo][value=archivo]');
-    if(!r)return; const archivo=r.checked;
-    document.getElementById('bloque-enlace').style.display=archivo?'none':'grid';
-    document.getElementById('bloque-archivo').style.display=archivo?'block':'none';
+# Utilidades compartidas por la pagina de acceso y la consola.
+JS_COMUN = r"""
+function pintar(el,txt){
+  var c=el.closest('.campo')||el.parentNode,m=c.querySelector('.msg');
+  if(el.dataset.desc===undefined)el.dataset.desc=el.getAttribute('aria-describedby')||'';
+  if(txt){
+    if(!m){m=document.createElement('span');m.className='msg';
+      m.id='msg-'+Math.random().toString(36).slice(2,9);c.appendChild(m);}
+    m.textContent=txt;c.classList.add('invalido');el.setAttribute('aria-invalid','true');
+    el.setAttribute('aria-describedby',(el.dataset.desc+' '+m.id).trim());
+  }else{
+    if(m)m.remove();c.classList.remove('invalido');el.removeAttribute('aria-invalid');
+    if(el.dataset.desc)el.setAttribute('aria-describedby',el.dataset.desc);
+    else el.removeAttribute('aria-describedby');
   }
-  document.querySelectorAll('input[name=modo]').forEach(function(r){r.addEventListener('change',modo);});
-  modo();
-  const chk=document.getElementById('autoscaling'),esc=document.getElementById('bloque-escalado');
-  function sync(){esc.style.opacity=chk.checked?'1':'.5';
-    esc.querySelectorAll('input').forEach(function(i){i.disabled=!chk.checked;});}
-  if(chk){chk.addEventListener('change',sync);sync();}
-});
+}
 """
+
+# Las reglas replican las de validar() en el servidor: el navegador avisa
+# antes de enviar, pero la validacion que manda sigue siendo la del servidor.
+JS = r"""
+(function(){
+'use strict';
+var MAX_ARCHIVO=24*1024*1024,MAX_VARS=12;
+var REGLAS={
+  nombre:{re:/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/,
+    msg:'Use letras, números, punto, guion o guion bajo, empezando por letra o número (máx. 63).'},
+  etiqueta:{re:/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/,
+    msg:'Use letras, números, punto, guion o guion bajo. Ej.: latest o 1.4.2'},
+  dominio:{re:/^[a-z0-9]([a-z0-9.-]{0,61}[a-z0-9])?$/,
+    msg:'Solo minúsculas, números, punto y guion; sin punto ni guion al inicio o al final.'},
+  imagen:{re:/^[a-z0-9][a-z0-9._\/-]{0,126}$/,
+    msg:'Solo minúsculas, números, punto, guion, guion bajo y barra. Ej.: usuario/mi-app'},
+  variable:{re:/^[A-Za-z_][A-Za-z0-9_]{0,62}$/,
+    msg:'Empiece con letra o guion bajo y use solo letras, números o guion bajo.'}
+};
+var form=document.querySelector('form[id^="f-"]');if(!form)return;
+// Tras un envio con errores la barra muestra /guardar/...; se corrige para que recargar no reenvie.
+try{var propia='/'+form.id.slice(2);if(location.pathname!==propia)history.replaceState(null,'',propia);}catch(e){}
+var sucio=false;
+function $(s,c){return (c||document).querySelector(s);}
+function $$(s,c){return Array.prototype.slice.call((c||document).querySelectorAll(s));}
+var botones=$$('button[type=submit]').filter(function(b){return b.form===form;});
+function modoArchivo(){var r=$('input[name=modo][value=archivo]',form);return !!(r&&r.checked);}
+
+function error(el){
+  var v=(el.value||'').trim(),r=el.dataset.regla;
+  if(el.type==='file'){
+    if(!modoArchivo())return '';
+    if(!el.files||!el.files.length)return 'Seleccione un Dockerfile o un comprimido.';
+    if(el.files[0].size===0)return 'El archivo está vacío.';
+    if(el.files[0].size>MAX_ARCHIVO)return 'El archivo pesa más de 24 MB.';
+    return '';
+  }
+  if(el.closest('#bloque-enlace')&&modoArchivo())return '';
+  if(el.type==='number'){
+    if(el.validity&&el.validity.badInput)return 'Use solo números enteros.';
+    if(v==='')return 'Indique un valor.';
+    if(!/^\d+$/.test(v))return 'Use solo números enteros.';
+    var n=parseInt(v,10),mn=parseInt(el.min,10),mx=parseInt(el.max,10);
+    if((!isNaN(mn)&&n<mn)||(!isNaN(mx)&&n>mx))return 'Debe estar entre '+mn+' y '+mx+'.';
+    if(el.name==='maxReplicas'){
+      var m=$('input[name=minReplicas]',form),mv=m?m.value.trim():'';
+      if(/^\d+$/.test(mv)&&n<parseInt(mv,10))return 'No puede ser menor que el mínimo ('+parseInt(mv,10)+').';
+    }
+    return '';
+  }
+  if(r==='valor')return v.length>512?'Máximo 512 caracteres (tiene '+v.length+').':'';
+  if(r==='variable'){
+    var fila=el.closest('.fila-var'),val=fila?$('input[name=envValue]',fila).value.trim():'';
+    if(v==='')return val?'Indique el nombre de la variable.':'';
+    if(!REGLAS.variable.re.test(v))return REGLAS.variable.msg;
+    var iguales=$$('input[name=envName]',form).filter(function(i){return i.value.trim()===v;}).length;
+    return iguales>1?'Ya existe una variable con este nombre.':'';
+  }
+  if(v==='')return 'Este campo es obligatorio.';
+  var regla=REGLAS[r];
+  return regla&&!regla.re.test(v)?regla.msg:'';
+}
+function revisar(el){var t=error(el);pintar(el,t);return !t;}
+function campos(){return $$('input[data-regla],input[type=number]',form);}
+function relacionados(el){
+  var l=[el];
+  if(el.name==='minReplicas')l.push($('input[name=maxReplicas]',form));
+  var fila=el.closest('.fila-var');if(fila)l=l.concat($$('input',fila));
+  if(el.name==='envName')l=l.concat($$('input[name=envName]',form));
+  return l.filter(function(x,i){return x&&l.indexOf(x)===i&&x.dataset.tocado;});
+}
+function refrescar(el){
+  relacionados(el).forEach(revisar);
+  var av=$('#aviso-cliente');if(av&&!$('.campo.invalido',form))av.hidden=true;
+}
+function marcarSucio(){if(sucio)return;sucio=true;var c=$('#cambios');if(c)c.classList.add('visible');}
+
+/* ---------- validacion en vivo ---------- */
+form.addEventListener('focusout',function(e){
+  var el=e.target;
+  if(!el.matches||!el.matches('input[data-regla],input[type=number]')||el.type==='file')return;
+  if(el.type==='text'){
+    var v=el.value.trim();
+    if(el.dataset.regla==='dominio'||el.dataset.regla==='imagen')v=v.toLowerCase();
+    if(v!==el.value)el.value=v;
+  }
+  el.dataset.tocado='1';refrescar(el);
+});
+form.addEventListener('input',function(e){
+  var el=e.target;marcarSucio();
+  if(el.matches&&el.matches('input[data-regla],input[type=number]')&&el.type!=='file')refrescar(el);
+});
+form.addEventListener('change',function(e){
+  var el=e.target;marcarSucio();
+  if(el.type==='file'){el.dataset.tocado='1';mostrarArchivo(el);refrescar(el);}
+  if(el.name==='modo'){
+    modo();
+    $$('#bloque-enlace input,input[type=file]',form).forEach(function(i){if(i.dataset.tocado)revisar(i);});
+  }
+});
+form.addEventListener('submit',function(e){
+  var malos=campos().filter(function(el){el.dataset.tocado='1';return !revisar(el);});
+  var av=$('#aviso-cliente');
+  if(malos.length){
+    e.preventDefault();
+    $('b',av).textContent=malos.length===1?'Hay 1 campo por corregir.':'Hay '+malos.length+' campos por corregir.';
+    av.hidden=false;malos[0].focus();
+    return;
+  }
+  av.hidden=true;sucio=false;
+  botones.forEach(function(b){b.disabled=true;b.classList.add('cargando');$('.txt',b).textContent='Guardando…';});
+});
+window.addEventListener('pageshow',function(){
+  botones.forEach(function(b){b.disabled=false;b.classList.remove('cargando');$('.txt',b).textContent=b.dataset.texto;});
+});
+
+/* ---------- origen de la imagen ---------- */
+function modo(){
+  var a=modoArchivo(),en=$('#bloque-enlace'),ar=$('#bloque-archivo');
+  if(en)en.hidden=a;if(ar)ar.hidden=!a;
+}
+function tam(b){return b<1024?b+' B':b<1048576?(b/1024).toFixed(1)+' KB':(b/1048576).toFixed(1)+' MB';}
+function mostrarArchivo(el){
+  var t=$('.elegido',el.closest('.zona'));if(!t)return;
+  if(el.files&&el.files.length){t.textContent=el.files[0].name+' · '+tam(el.files[0].size);t.hidden=false;}
+  else t.hidden=true;
+}
+var zona=$('#zona');
+if(zona){
+  ['dragenter','dragover'].forEach(function(t){zona.addEventListener(t,function(){zona.classList.add('encima');});});
+  ['dragleave','drop'].forEach(function(t){zona.addEventListener(t,function(){zona.classList.remove('encima');});});
+}
+modo();
+
+/* ---------- escalado ---------- */
+// Se atenua el bloque que no aplica, pero sin deshabilitarlo: un campo
+// deshabilitado no se envia y el servidor lo exige en esta seccion.
+var chk=$('#autoscaling');
+function sync(){
+  $('#bloque-escalado').classList.toggle('inactivo',!chk.checked);
+  $('#bloque-fijo').classList.toggle('inactivo',chk.checked);
+}
+if(chk){chk.addEventListener('change',sync);sync();}
+
+/* ---------- variables de entorno ---------- */
+var cont=$('#variables'),plantilla=$('#plantilla-var');
+function contar(){
+  var n=$$('.fila-var',cont).length,c=$('#contador-vars'),a=$('#agregar');
+  if(c)c.textContent=n+' de '+MAX_VARS;if(a)a.disabled=n>=MAX_VARS;
+}
+if(cont){
+  cont.addEventListener('click',function(e){
+    var b=e.target.closest('.quitar');if(!b)return;
+    b.closest('.fila-var').remove();marcarSucio();contar();
+    $$('input[name=envName]',form).forEach(function(i){if(i.dataset.tocado)revisar(i);});
+  });
+  $('#agregar').addEventListener('click',function(){
+    if($$('.fila-var',cont).length>=MAX_VARS)return;
+    var f=plantilla.content.firstElementChild.cloneNode(true);
+    cont.appendChild(f);$('input',f).focus();marcarSucio();contar();
+  });
+  contar();
+}
+})();
+"""
+
+JS_ACCESO = r"""
+(function(){
+'use strict';
+var f=document.getElementById('acceso'),u=document.getElementById('usuario'),
+    c=document.getElementById('clave'),b=document.getElementById('entrar'),
+    m=document.getElementById('mostrar'),mayus=document.getElementById('mayus');
+var RE=/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/,tocado={};
+function errU(){var v=u.value.trim();if(!v)return 'Indique su usuario.';
+  return RE.test(v)?'':'El usuario solo admite letras, números, punto, guion y guion bajo.';}
+function errC(){return c.value?'':'Indique su contraseña.';}
+function revisar(el){var t=el===u?errU():errC();pintar(el,t);return !t;}
+[u,c].forEach(function(el){
+  el.addEventListener('blur',function(){tocado[el.id]=1;revisar(el);});
+  el.addEventListener('input',function(){if(tocado[el.id])revisar(el);});
+});
+m.addEventListener('click',function(){
+  var ver=c.type==='password';c.type=ver?'text':'password';
+  m.textContent=ver?'Ocultar':'Mostrar';m.setAttribute('aria-pressed',String(ver));c.focus();
+});
+function capas(e){if(e.getModifierState)mayus.hidden=!e.getModifierState('CapsLock');}
+c.addEventListener('keyup',capas);c.addEventListener('keydown',capas);
+f.addEventListener('submit',function(e){
+  tocado.usuario=tocado.clave=1;
+  var okU=revisar(u),okC=revisar(c);
+  if(!(okU&&okC)){e.preventDefault();(okU?c:u).focus();return;}
+  b.disabled=true;b.classList.add('cargando');b.querySelector('.txt').textContent='Verificando…';
+});
+window.addEventListener('pageshow',function(){
+  b.disabled=false;b.classList.remove('cargando');b.querySelector('.txt').textContent='Entrar';
+});
+})();
+"""
+
+ICONOS = {
+    "resumen": '<rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/>'
+               '<rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/>',
+    "despliegue": '<path d="M12 20V8"/><path d="m6.5 13.5 5.5-5.5 5.5 5.5"/><path d="M5 4h14"/>',
+    "imagen": '<path d="M20.5 7.5 12 3 3.5 7.5v9L12 21l8.5-4.5z"/><path d="M3.5 7.5 12 12l8.5-4.5M12 12v9"/>',
+    "variables": '<path d="M8 4H7a2 2 0 0 0-2 2v3.5A2.5 2.5 0 0 1 2.5 12 2.5 2.5 0 0 1 5 14.5V18a2 2 0 0 0 2 2h1"/>'
+                 '<path d="M16 4h1a2 2 0 0 1 2 2v3.5a2.5 2.5 0 0 0 2.5 2.5 2.5 2.5 0 0 0-2.5 2.5V18a2 2 0 0 1-2 2h-1"/>',
+    "limites": '<path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.2 7.5 9.5 4.3-1.3 7.5-4.9 7.5-9.5V6z"/><path d="m9 12 2 2 4-4"/>',
+    "configuracion": '<path d="M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8z"/>'
+                     '<path d="M14 3v5h5M9 13h6M9 17h6"/>',
+    "salir": '<path d="M14 4h4.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H14"/><path d="m9 8-4 4 4 4M5 12h10"/>',
+    "cerrar": '<path d="M6 6l12 12M18 6 6 18"/>',
+    "mas": '<path d="M12 5v14M5 12h14"/>',
+    "subir": '<path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 16v2.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V16"/>',
+}
+
+
+def icono(nombre, tam=18):
+    return ('<svg viewBox="0 0 24 24" width="%d" height="%d" fill="none" stroke="currentColor" '
+            'stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">%s</svg>'
+            % (tam, tam, ICONOS[nombre]))
+
+
+def fila_variable(nombre="", valor="", ph_nombre="ENTORNO", ph_valor="produccion"):
+    e = html.escape
+    return ('<div class="fila-var">'
+            '<div class="campo"><input type="text" name="envName" value="%s" placeholder="%s" '
+            'aria-label="Nombre de la variable" data-regla="variable" autocomplete="off" '
+            'autocapitalize="off" spellcheck="false"></div>'
+            '<div class="campo"><input type="text" name="envValue" value="%s" placeholder="%s" '
+            'aria-label="Valor de la variable" data-regla="valor" autocomplete="off" '
+            'autocapitalize="off" spellcheck="false"></div>'
+            '<button type="button" class="quitar" aria-label="Quitar variable" title="Quitar">%s</button>'
+            '</div>' % (e(nombre), e(ph_nombre), e(valor), e(ph_valor), icono("cerrar", 16)))
 
 
 def pagina_acceso(aviso=""):
-    bloque = '<div class="aviso">%s</div>' % html.escape(aviso) if aviso else ""
+    bloque = ('<div class="aviso" role="alert">%s</div>' % html.escape(aviso)) if aviso else ""
     return """<!DOCTYPE html><html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Acceso — Consola PaaS</title><style>%s</style></head><body>
-<div class="acceso"><div class="acceso-caja">
-  <div class="logo">PaaS Console</div>
-  <h1>Inicie sesion</h1>
-  <p class="sub">Gestione el despliegue de su aplicacion.</p>
-  %s
-  <form method="post" action="/acceder">
-    <div class="acceso-campos">
-      <label><span class="etiqueta">Usuario</span>
-        <input type="text" name="usuario" autocomplete="username" autofocus required></label>
-      <label><span class="etiqueta">Contrasena</span>
-        <input type="password" name="contrasena" autocomplete="current-password" required></label>
-    </div>
-    <button class="btn btn-azul" type="submit">Entrar</button>
-  </form>
-  <p class="acceso-pie">Cada cliente accede unicamente a su propio espacio.<br>
-     Las contrasenas se almacenan cifradas con scrypt.</p>
-</div></div>
-</body></html>""" % (CSS, bloque)
+<meta name="color-scheme" content="light">
+<title>Acceso — PaaS Console</title><style>%(css)s</style></head><body>
+<main class="acceso">
+  <div class="acceso-caja">
+    <div class="sello">P</div>
+    <h1>Iniciar sesión</h1>
+    <p class="sub">Acceda a la consola de su aplicación.</p>
+    %(aviso)s
+    <form method="post" action="/acceder" id="acceso" novalidate>
+      <div class="acceso-campos">
+        <div class="campo">
+          <label class="etiqueta" for="usuario">Usuario</label>
+          <input type="text" id="usuario" name="usuario" autocomplete="username"
+                 autocapitalize="off" spellcheck="false" autofocus>
+        </div>
+        <div class="campo">
+          <label class="etiqueta" for="clave">Contraseña</label>
+          <div class="clave">
+            <input type="password" id="clave" name="contrasena" autocomplete="current-password">
+            <button type="button" class="mostrar" id="mostrar" aria-pressed="false"
+                    aria-controls="clave">Mostrar</button>
+          </div>
+          <span class="pista mayus" id="mayus" hidden>Bloq Mayús está activado.</span>
+        </div>
+      </div>
+      <button class="btn btn-azul" type="submit" id="entrar"><span class="giro"></span><span class="txt">Entrar</span></button>
+    </form>
+  </div>
+  <p class="acceso-pie">Cada cliente accede únicamente a su propio espacio.<br>
+     Las contraseñas se almacenan cifradas con scrypt.</p>
+</main>
+<script>%(js)s</script></body></html>""" % {"css": CSS, "aviso": bloque, "js": JS_COMUN + JS_ACCESO}
 
 
 SECCIONES = [
-    ("Aplicacion", [
-        ("", "Resumen"),
-        ("despliegue", "Despliegue"),
-        ("imagen", "Imagen"),
+    ("Aplicación", [
+        ("", "Resumen", "resumen"),
+        ("despliegue", "Despliegue", "despliegue"),
+        ("imagen", "Imagen", "imagen"),
     ]),
     ("Ajustes", [
-        ("variables", "Variables de entorno"),
-        ("limites", "Red y limites"),
+        ("variables", "Variables de entorno", "variables"),
+        ("limites", "Red y límites", "limites"),
     ]),
     ("Registro", [
-        ("configuracion", "Configuracion"),
+        ("configuracion", "Configuración", "configuracion"),
     ]),
 ]
 TITULOS = {"": "Resumen", "despliegue": "Despliegue", "imagen": "Imagen",
-           "variables": "Variables de entorno", "limites": "Red y limites",
-           "configuracion": "Configuracion"}
+           "variables": "Variables de entorno", "limites": "Red y límites",
+           "configuracion": "Configuración"}
+GUIAS = {
+    "": "Estado actual de su aplicación en la plataforma.",
+    "despliegue": "Identidad de su aplicación y comportamiento del escalado.",
+    "imagen": "Indique una imagen publicada en un registro, o envíe su Dockerfile y la "
+              "plataforma construye la imagen por usted.",
+    "variables": "Credenciales de base de datos, claves de API y cualquier parámetro que su "
+                 "aplicación lea del entorno.",
+    "limites": "Protegen su aplicación de picos de tráfico. Los topes dependen de su plan.",
+    "configuracion": "Así queda registrada su aplicación en la plataforma. "
+                     "Es el único archivo que usted controla.",
+}
 
 
 def _menu(activa):
     partes = []
     for grupo, items in SECCIONES:
         partes.append('<div class="grupo">%s</div>' % grupo)
-        for ruta, rotulo in items:
+        for ruta, rotulo, ico in items:
             actual = ' aria-current="page"' if ruta == activa else ""
-            partes.append('<a href="/%s"%s><span class="punto"></span>%s</a>'
-                          % (ruta, actual, rotulo))
+            partes.append('<a href="/%s"%s>%s<span>%s</span></a>' % (ruta, actual, icono(ico), rotulo))
     return "".join(partes)
+
+
+def _boton_guardar(seccion):
+    texto = "Guardar y desplegar"
+    return ('<button class="btn btn-azul" type="submit" form="f-%s" data-texto="%s">'
+            '<span class="giro"></span><span class="txt">%s</span></button>' % (seccion, texto, texto))
 
 
 def _cascara(perfil, d, seccion, cuerpo, aviso="", guardar=True):
     e = html.escape
-    boton = ('<button class="btn btn-azul" type="submit" form="f-%s">Guardar y desplegar</button>'
-             % seccion) if guardar else ""
+    aviso_cliente = ('<div class="errores" id="aviso-cliente" role="alert" hidden><p><b></b></p>'
+                     '<span>Corrija los campos marcados antes de guardar.</span></div>') if guardar else ""
     return """<!DOCTYPE html><html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>%(titulo)s — %(app)s</title><style>%(css)s</style></head><body>
+<meta name="color-scheme" content="light">
+<title>%(titulo)s · %(app)s — PaaS Console</title><style>%(css)s</style></head><body>
 <div class="app">
   <aside class="lateral">
     <div class="marca">
-      <div class="logo">PaaS Console</div>
-      <div class="sub">Plataforma como servicio</div>
+      <div class="sello">P</div>
+      <div><div class="logo">PaaS Console</div><div class="sub">Plataforma como servicio</div></div>
     </div>
     <div class="cuenta">
       <div class="nombre">%(cliente)s</div>
       <div class="ns">%(ns)s</div>
     </div>
-    <nav class="menu">%(menu)s</nav>
-    <div class="pie-lateral"><a href="/salir">Cerrar sesion (%(usuario)s)</a></div>
+    <nav class="menu" aria-label="Secciones">%(menu)s</nav>
+    <div class="pie-lateral"><a href="/salir">%(i_salir)s<span>Cerrar sesión · %(usuario)s</span></a></div>
   </aside>
   <div class="principal">
     <header class="cabecera">
@@ -725,30 +1045,44 @@ def _cascara(perfil, d, seccion, cuerpo, aviso="", guardar=True):
         <div class="ruta">%(app)s &nbsp;·&nbsp; %(dominio)s</div>
       </div>
       <div class="acciones-cab">
-        <span class="insignia viva"><span class="luz"></span>En linea</span>
+        <span class="cambios" id="cambios"><i></i>Cambios sin guardar</span>
+        <span class="en-linea"><i></i>En línea</span>
         %(boton)s
       </div>
     </header>
-    <main class="lienzo">%(aviso)s%(cuerpo)s</main>
+    <main class="lienzo">
+      <section class="seccion">
+        <h2>%(titulo)s</h2>
+        <p class="guia">%(guia)s</p>
+        %(aviso)s%(aviso_cliente)s%(cuerpo)s
+      </section>
+    </main>
   </div>
 </div>
 <script>%(js)s</script></body></html>""" % {
-        "css": CSS, "js": JS, "titulo": e(TITULOS.get(seccion, "Panel")),
+        "css": CSS, "js": JS_COMUN + JS, "titulo": e(TITULOS.get(seccion, "Panel")),
+        "guia": e(GUIAS.get(seccion, "")),
         "cliente": e(perfil["nombre"]), "ns": e(perfil["namespace"]),
         "usuario": e(perfil["usuario"]), "app": e(str(d["appName"])),
         "dominio": e(str(d["domain"])), "menu": _menu(seccion),
-        "boton": boton, "aviso": aviso, "cuerpo": cuerpo,
+        "boton": _boton_guardar(seccion) if guardar else "",
+        "aviso": aviso, "aviso_cliente": aviso_cliente, "cuerpo": cuerpo,
+        "i_salir": icono("salir"),
     }
+
+
+def _acciones(seccion):
+    return '<div class="acciones">%s</div>' % _boton_guardar(seccion)
 
 
 def _avisos(errores, guardado):
     partes = []
     if guardado:
-        partes.append('<div class="exito">Cambios guardados a las %s. '
-                      'El despliegue se aplica en segundos.</div>'
+        partes.append('<div class="exito" role="status">Cambios guardados a las %s. '
+                      'El despliegue se aplica en unos segundos.</div>'
                       % datetime.datetime.now().strftime("%H:%M:%S"))
     if errores:
-        partes.append('<div class="errores"><p>Revise estos campos</p><ul>%s</ul></div>'
+        partes.append('<div class="errores" role="alert"><p>Revise estos campos</p><ul>%s</ul></div>'
                       % "".join("<li>%s</li>" % html.escape(x) for x in errores))
     return "".join(partes)
 
@@ -764,97 +1098,120 @@ def vista_resumen(perfil, d, archivo):
 
     if d["autoscaling"]:
         rep, nota = "%d – %d" % (d["minReplicas"], d["maxReplicas"]), \
-                    "escalado automatico al %d%% de CPU" % d["targetCPU"]
+                    "escalado automático al %d %% de CPU" % d["targetCPU"]
     else:
-        rep, nota = str(d["replicaCount"]), "replicas fijas"
+        rep, nota = str(d["replicaCount"]), "réplicas fijas"
 
     def barra(usado, tope, rotulo):
         pct = max(0, min(int(round(usado * 100.0 / tope)) if tope else 0, 100))
         clase = "alta" if pct >= 80 else ""
         return ('<div class="cuota"><div class="fila"><span>%s</span>'
-                '<span>%s de %s &nbsp;·&nbsp; %d%%</span></div>'
-                '<div class="barra"><i class="%s" style="width:%d%%"></i></div></div>'
-                % (rotulo, usado, tope, pct, clase, pct))
+                '<span>%s de %s &nbsp;·&nbsp; %d %%</span></div>'
+                '<div class="barra" role="progressbar" aria-label="%s" aria-valuenow="%d" '
+                'aria-valuemin="0" aria-valuemax="100"><i class="%s" style="width:%d%%"></i></div></div>'
+                % (rotulo, usado, tope, pct, rotulo, pct, clase, pct))
 
     construida = str(d["repository"]).startswith("paas/")
     linea_imagen = ('<li><span class="hora">%s</span><span>Imagen construida por la '
                     'plataforma desde su Dockerfile</span></li>' % e(actualizado)) if construida else ""
 
-    return """<section class="seccion" data-activa>
-  <div class="estados">
-    <div class="estado-caja"><div class="rotulo">Replicas</div>
+    return """<div class="estados">
+    <div class="estado-caja"><div class="rotulo">Réplicas</div>
       <div class="dato">%(rep)s</div><div class="nota">%(nota)s</div></div>
     <div class="estado-caja"><div class="rotulo">Imagen</div>
-      <div class="dato chico">%(repo)s:%(tag)s</div><div class="nota">puerto %(puerto)d</div></div>
+      <div class="dato chico">%(repo)s:%(tag)s</div>
+      <div class="nota">puerto %(puerto)d &nbsp;·&nbsp; <a href="/imagen">Cambiar</a></div></div>
     <div class="estado-caja"><div class="rotulo">Dominio</div>
       <div class="dato chico">%(dominio)s</div><div class="nota">enrutado por el balanceador</div></div>
-    <div class="estado-caja"><div class="rotulo">Ultimo cambio</div>
+    <div class="estado-caja"><div class="rotulo">Último cambio</div>
       <div class="dato chico">%(fecha)s</div><div class="nota">%(nvars)d variables de entorno</div></div>
   </div>
   <div class="panel">
     <h3>Consumo de su plan</h3>
-    <p class="ayuda">Lo que tiene contratado frente a los topes de su suscripcion.</p>
+    <p class="ayuda">Lo que tiene configurado frente a los topes de su suscripción.</p>
     %(cuotas)s
   </div>
   <div class="panel">
     <h3>Actividad reciente</h3>
+    <p class="ayuda">Últimos cambios registrados en su espacio.</p>
     <ul class="actividad">
-      <li><span class="hora">%(fecha)s</span><span>Configuracion actualizada desde la consola</span></li>
+      <li><span class="hora">%(fecha)s</span><span>Configuración actualizada desde la consola</span></li>
       %(construida)s
-      <li><span class="hora">—</span><span>Aplicacion desplegada en <code>%(ns)s</code></span></li>
+      <li><span class="hora">—</span><span>Aplicación desplegada en <code>%(ns)s</code></span></li>
     </ul>
-  </div>
-</section>""" % {
+  </div>""" % {
         "rep": rep, "nota": nota, "repo": e(str(d["repository"])), "tag": e(str(d["tag"])),
         "puerto": d["containerPort"], "dominio": e(str(d["domain"])), "fecha": e(actualizado),
         "nvars": len(d["env"]), "ns": e(perfil["namespace"]), "construida": linea_imagen,
         "cuotas": (barra(d["maxReplicas"] if d["autoscaling"] else d["replicaCount"],
-                         plan["maxReplicas"], "Replicas")
+                         plan["maxReplicas"], "Réplicas")
                    + barra(d["rpm"], plan["maxRpm"], "Peticiones por minuto")
-                   + barra(d["conexiones"], plan["maxConexiones"], "Conexiones simultaneas")),
+                   + barra(d["conexiones"], plan["maxConexiones"], "Conexiones simultáneas")),
     }
 
 
 def vista_despliegue(perfil, d, csrf):
     e = html.escape
-    return """<form method="post" action="/guardar/despliegue" id="f-despliegue">
+    return """<form method="post" action="/guardar/despliegue" id="f-despliegue" novalidate>
 <input type="hidden" name="csrf" value="%(csrf)s">
 <input type="hidden" name="seccion_escalado" value="1">
 <div class="panel">
   <h3>Identidad</h3>
-  <p class="ayuda">Como se llamara su aplicacion y en que direccion respondera.</p>
+  <p class="ayuda">Cómo se llama su aplicación y en qué dirección responde.</p>
   <div class="rejilla">
-    <label><span class="etiqueta">Nombre de la aplicacion</span>
-      <input type="text" name="appName" value="%(app)s" required></label>
-    <label><span class="etiqueta">Dominio de acceso</span>
-      <input type="text" name="domain" value="%(dominio)s" required></label>
-    <label><span class="etiqueta">Puerto de la aplicacion</span>
-      <input type="number" name="containerPort" value="%(puerto)d" min="1" max="65535"></label>
+    <label class="campo"><span class="etiqueta">Nombre de la aplicación</span>
+      <input type="text" name="appName" value="%(app)s" data-regla="nombre"
+             autocomplete="off" autocapitalize="off" spellcheck="false">
+      <span class="pista">Letras, números, punto y guion. Ej.: mi-tienda</span></label>
+    <label class="campo"><span class="etiqueta">Dominio de acceso</span>
+      <input type="text" name="domain" value="%(dominio)s" data-regla="dominio"
+             inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <span class="pista">Solo minúsculas. Ej.: tienda.paas.local</span></label>
+    <label class="campo"><span class="etiqueta">Puerto de la aplicación</span>
+      <input type="number" name="containerPort" value="%(puerto)d" min="1" max="65535"
+             inputmode="numeric" step="1">
+      <span class="pista">Puerto en el que escucha su contenedor.</span></label>
   </div>
 </div>
 <div class="panel">
   <h3>Escalado</h3>
-  <p class="ayuda">La plataforma ajusta las replicas segun la carga, dentro de los topes de su plan.</p>
-  <div class="interruptor"><input type="checkbox" id="autoscaling" name="autoscaling" %(auto)s>
-    <span>Activar escalado automatico</span></div>
-  <div class="rejilla" id="bloque-escalado">
-    <label><span class="etiqueta">Replicas fijas</span>
-      <input type="number" name="replicaCount" value="%(rep)d" min="1" max="%(maxrep)d"></label>
-    <label><span class="etiqueta">Minimo</span>
-      <input type="number" name="minReplicas" value="%(minrep)d" min="1" max="%(maxrep)d"></label>
-    <label><span class="etiqueta">Maximo</span>
-      <input type="number" name="maxReplicas" value="%(maxcfg)d" min="1" max="%(maxrep)d">
-      <span class="limite">Su plan permite hasta %(maxrep)d</span></label>
-    <label><span class="etiqueta">Umbral de CPU (%%)</span>
-      <input type="number" name="targetCPU" value="%(cpu)d" min="10" max="95"></label>
+  <p class="ayuda">La plataforma ajusta las réplicas según la carga, dentro de los topes de su plan.</p>
+  <label class="interruptor">
+    <input type="checkbox" role="switch" id="autoscaling" name="autoscaling" %(auto)s>
+    <span>Escalado automático</span></label>
+  <div class="bloque" id="bloque-escalado">
+    <p class="titulo-bloque">Con escalado automático</p>
+    <div class="rejilla">
+      <label class="campo"><span class="etiqueta">Mínimo de réplicas</span>
+        <input type="number" name="minReplicas" value="%(minrep)d" min="1" max="%(maxrep)d"
+               inputmode="numeric" step="1"></label>
+      <label class="campo"><span class="etiqueta">Máximo de réplicas</span>
+        <input type="number" name="maxReplicas" value="%(maxcfg)d" min="1" max="%(maxrep)d"
+               inputmode="numeric" step="1">
+        <span class="pista">Su plan permite hasta %(maxrep)d.</span></label>
+      <label class="campo"><span class="etiqueta">Umbral de CPU (%%)</span>
+        <input type="number" name="targetCPU" value="%(cpu)d" min="10" max="95"
+               inputmode="numeric" step="1">
+        <span class="pista">Entre 10 y 95.</span></label>
+    </div>
+  </div>
+  <div class="bloque" id="bloque-fijo">
+    <p class="titulo-bloque">Sin escalado automático</p>
+    <div class="rejilla">
+      <label class="campo"><span class="etiqueta">Réplicas fijas</span>
+        <input type="number" name="replicaCount" value="%(rep)d" min="1" max="%(maxrep)d"
+               inputmode="numeric" step="1">
+        <span class="pista">Entre 1 y %(maxrep)d.</span></label>
+    </div>
   </div>
 </div>
-<div class="acciones"><button class="btn btn-azul" type="submit">Guardar y desplegar</button></div>
+%(acciones)s
 </form>""" % {
         "csrf": e(csrf), "app": e(str(d["appName"])), "dominio": e(str(d["domain"])),
         "puerto": d["containerPort"], "auto": "checked" if d["autoscaling"] else "",
         "rep": d["replicaCount"], "minrep": d["minReplicas"], "maxcfg": d["maxReplicas"],
         "cpu": d["targetCPU"], "maxrep": perfil["plan"]["maxReplicas"],
+        "acciones": _acciones("despliegue"),
     }
 
 
@@ -865,106 +1222,110 @@ def vista_imagen(perfil, d, csrf, modo="enlace", informe=None):
         if informe["tipo"] == "rechazado":
             lineas = "".join("<li>%s</li>" % e(p) for p in informe["problemas"])
             av = ('<p class="destacado">%s</p>' % e(informe["aviso"])) if informe.get("aviso") else ""
-            bloque = ('<div class="informe rechazado"><p><b>Archivo rechazado</b> &nbsp;·&nbsp; '
+            bloque = ('<div class="informe rechazado" role="alert"><p><b>Archivo rechazado</b> &nbsp;·&nbsp; '
                       'nombre declarado <code>%s</code>, contenido real <code>%s</code></p>%s<ul>%s</ul></div>'
                       % (e(informe["nombre"]), e(str(informe["formato"])), av, lineas))
         else:
-            clase = "Dockerfile" if informe["tipo"] == "dockerfile" else "contexto de construccion"
-            bloque = ('<div class="informe aceptado"><p><b>Archivo aceptado</b> &nbsp;·&nbsp; '
+            clase = "Dockerfile" if informe["tipo"] == "dockerfile" else "contexto de construcción"
+            bloque = ('<div class="informe aceptado" role="status"><p><b>Archivo aceptado</b> &nbsp;·&nbsp; '
                       'identificado como %s (formato real <code>%s</code>)</p>'
-                      '<p>Imagen base detectada: <code>%s</code>. La plataforma construira '
-                      'su imagen en los proximos segundos.</p></div>'
+                      '<p>Imagen base detectada: <code>%s</code>. La plataforma construirá '
+                      'su imagen en los próximos segundos.</p></div>'
                       % (clase, e(str(informe["formato"])), e(str(informe["base"]))))
-    return """<form method="post" action="/guardar/imagen" id="f-imagen" enctype="multipart/form-data">
+    archivo = modo == "archivo"
+    return """<form method="post" action="/guardar/imagen" id="f-imagen" enctype="multipart/form-data" novalidate>
 <input type="hidden" name="csrf" value="%(csrf)s">
 <div class="panel">
   <h3>Origen de la imagen</h3>
-  <p class="ayuda">Indique una imagen publicada en un registro, o envie su Dockerfile
-     y la plataforma construye la imagen por usted.</p>
+  <p class="ayuda">Elija cómo obtiene la plataforma el contenedor de su aplicación.</p>
   <div class="opciones">
     <label class="opcion"><input type="radio" name="modo" value="enlace" %(m_e)s>
       <span><b>Tengo la imagen publicada</b><em>Docker Hub u otro registro</em></span></label>
     <label class="opcion"><input type="radio" name="modo" value="archivo" %(m_a)s>
       <span><b>Quiero enviar mi Dockerfile</b><em>La plataforma construye la imagen</em></span></label>
   </div>
-  <div id="bloque-enlace" class="rejilla">
-    <label><span class="etiqueta">Repositorio</span>
-      <input type="text" name="repository" value="%(repo)s"></label>
-    <label><span class="etiqueta">Etiqueta</span>
-      <input type="text" name="tag" value="%(tag)s"></label>
+  <div id="bloque-enlace" class="rejilla"%(o_e)s>
+    <label class="campo"><span class="etiqueta">Repositorio</span>
+      <input type="text" name="repository" value="%(repo)s" data-regla="imagen"
+             autocomplete="off" autocapitalize="off" spellcheck="false">
+      <span class="pista">Ej.: nginx o usuario/mi-app</span></label>
+    <label class="campo"><span class="etiqueta">Etiqueta</span>
+      <input type="text" name="tag" value="%(tag)s" data-regla="etiqueta"
+             autocomplete="off" autocapitalize="off" spellcheck="false">
+      <span class="pista">Ej.: latest, alpine o 1.4.2</span></label>
   </div>
-  <div id="bloque-archivo">
-    <label><span class="etiqueta">Dockerfile o contexto comprimido</span>
-      <input type="file" name="contexto"></label>
-    <p class="nota-archivo">Admitimos un Dockerfile suelto o un comprimido
-       (<code>.tar.gz</code>, <code>.zip</code>) con su codigo y el Dockerfile en la raiz.
-       La plataforma verifica el contenido real del archivo, no su nombre.</p>
+  <div id="bloque-archivo"%(o_a)s>
+    <div class="campo">
+      <label class="zona" id="zona">
+        <input type="file" name="contexto" data-regla="archivo" aria-describedby="zona-detalle">
+        %(i_subir)s
+        <span class="titulo">Arrastre su archivo aquí o <u>elija uno</u></span>
+        <span class="detalle" id="zona-detalle">Dockerfile, .tar.gz o .zip · hasta 24 MB</span>
+        <span class="elegido" hidden></span>
+      </label>
+    </div>
+    <p class="nota-archivo">Admitimos un Dockerfile suelto o un comprimido con su código y el
+       Dockerfile en la raíz. La plataforma verifica el contenido real del archivo, no su nombre.</p>
     %(informe)s
   </div>
 </div>
-<div class="acciones"><button class="btn btn-azul" type="submit">Guardar y desplegar</button></div>
+%(acciones)s
 </form>""" % {
         "csrf": e(csrf), "repo": e(str(d["repository"])), "tag": e(str(d["tag"])),
-        "m_e": "" if modo == "archivo" else "checked",
-        "m_a": "checked" if modo == "archivo" else "", "informe": bloque,
+        "m_e": "" if archivo else "checked", "m_a": "checked" if archivo else "",
+        "o_e": " hidden" if archivo else "", "o_a": "" if archivo else " hidden",
+        "informe": bloque, "i_subir": icono("subir", 28), "acciones": _acciones("imagen"),
     }
 
 
 def vista_variables(perfil, d, csrf):
-    e = html.escape
-    filas = ""
-    for v in d["env"]:
-        filas += ('<div class="fila-var">'
-                  '<label><span class="etiqueta">Nombre</span><input type="text" name="envName" value="%s"></label>'
-                  '<label><span class="etiqueta">Valor</span><input type="text" name="envValue" value="%s"></label>'
-                  '<button type="button" class="quitar">Quitar</button></div>'
-                  % (e(v["name"]), e(v["value"])))
-    if not filas:
-        filas = ('<div class="fila-var">'
-                 '<label><span class="etiqueta">Nombre</span><input type="text" name="envName" placeholder="ENTORNO"></label>'
-                 '<label><span class="etiqueta">Valor</span><input type="text" name="envValue" placeholder="produccion"></label>'
-                 '<button type="button" class="quitar">Quitar</button></div>')
-    return """<form method="post" action="/guardar/variables" id="f-variables">
-<input type="hidden" name="csrf" value="%s">
+    filas = "".join(fila_variable(v["name"], v["value"]) for v in d["env"]) or fila_variable()
+    return """<form method="post" action="/guardar/variables" id="f-variables" novalidate>
+<input type="hidden" name="csrf" value="%(csrf)s">
 <input type="hidden" name="seccion_variables" value="1">
 <div class="panel">
-  <h3>Variables de entorno</h3>
-  <p class="ayuda">Credenciales de base de datos, claves de API y cualquier parametro
-     que su aplicacion lea del entorno.</p>
-  <div id="variables">%s</div>
-  <button type="button" id="agregar" class="btn btn-linea">Agregar variable</button>
+  <div class="cabeza-vars" aria-hidden="true"><span>Nombre</span><span>Valor</span><span></span></div>
+  <div id="variables">%(filas)s</div>
+  <div class="pie-vars">
+    <button type="button" id="agregar" class="btn btn-linea">%(i_mas)s<span>Agregar variable</span></button>
+    <span class="contador" id="contador-vars"></span>
+  </div>
 </div>
-<div class="acciones"><button class="btn btn-azul" type="submit">Guardar y desplegar</button></div>
-</form>""" % (e(csrf), filas)
+<template id="plantilla-var">%(plantilla)s</template>
+%(acciones)s
+</form>""" % {
+        "csrf": html.escape(csrf), "filas": filas, "i_mas": icono("mas", 16),
+        "plantilla": fila_variable(ph_nombre="API_URL", ph_valor="https://api.ejemplo.sv"),
+        "acciones": _acciones("variables"),
+    }
 
 
 def vista_limites(perfil, d, csrf):
     e = html.escape
     p = perfil["plan"]
-    return """<form method="post" action="/guardar/limites" id="f-limites">
+    return """<form method="post" action="/guardar/limites" id="f-limites" novalidate>
 <input type="hidden" name="csrf" value="%(csrf)s">
 <div class="panel">
-  <h3>Limites de trafico</h3>
-  <p class="ayuda">Protegen su aplicacion de picos de trafico. Los topes dependen de su plan.</p>
+  <h3>Límites de tráfico</h3>
+  <p class="ayuda">Las peticiones que superen estos valores reciben una respuesta 429.</p>
   <div class="rejilla">
-    <label><span class="etiqueta">Peticiones por minuto</span>
-      <input type="number" name="rpm" value="%(rpm)d" min="1" max="%(maxrpm)d">
-      <span class="limite">Maximo %(maxrpm)d</span></label>
-    <label><span class="etiqueta">Conexiones simultaneas</span>
-      <input type="number" name="conexiones" value="%(con)d" min="1" max="%(maxcon)d">
-      <span class="limite">Maximo %(maxcon)d</span></label>
+    <label class="campo"><span class="etiqueta">Peticiones por minuto</span>
+      <input type="number" name="rpm" value="%(rpm)d" min="1" max="%(maxrpm)d"
+             inputmode="numeric" step="1">
+      <span class="pista">Máximo de su plan: %(maxrpm)d.</span></label>
+    <label class="campo"><span class="etiqueta">Conexiones simultáneas</span>
+      <input type="number" name="conexiones" value="%(con)d" min="1" max="%(maxcon)d"
+             inputmode="numeric" step="1">
+      <span class="pista">Máximo de su plan: %(maxcon)d.</span></label>
   </div>
 </div>
-<div class="acciones"><button class="btn btn-azul" type="submit">Guardar y desplegar</button></div>
+%(acciones)s
 </form>""" % {"csrf": e(csrf), "rpm": d["rpm"], "con": d["conexiones"],
-              "maxrpm": p["maxRpm"], "maxcon": p["maxConexiones"]}
+              "maxrpm": p["maxRpm"], "maxcon": p["maxConexiones"], "acciones": _acciones("limites")}
 
 
 def vista_configuracion(perfil, d, contenido):
-    return ('<div class="panel"><h3>Archivo de configuracion</h3>'
-            '<p class="ayuda">Asi queda registrada su aplicacion en la plataforma. '
-            'Es el unico archivo que usted controla.</p></div><pre>%s</pre>'
-            % html.escape(contenido))
+    return '<pre>%s</pre>' % html.escape(contenido)
 
 
 # ============================================================ servidor
