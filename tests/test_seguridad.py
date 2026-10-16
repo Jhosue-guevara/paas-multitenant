@@ -1,0 +1,493 @@
+"""
+Pruebas de seguridad de la plataforma.
+
+Cada prueba describe un ataque y comprueba que la plataforma lo rechaza.
+Contra el codigo vulnerable fallan (el ataque funciona); contra el codigo
+corregido pasan.
+
+Uso, desde la raiz del repositorio:
+
+    python -m unittest tests.test_seguridad -v
+
+Para demostrar el ataque contra otra version del codigo, apunte PAAS_CODIGO
+a una carpeta con su panel.py, watcher.py y deteccion.py:
+
+    git show e4e1c2e:panel/watcher.py   > /tmp/antes/watcher.py
+    git show e4e1c2e:panel/panel.py     > /tmp/antes/panel.py
+    git show e4e1c2e:panel/deteccion.py > /tmp/antes/deteccion.py
+    PAAS_CODIGO=/tmp/antes python -m unittest tests.test_seguridad -v
+
+Las pruebas que necesitan enlaces simbolicos o tuberias con nombre solo se
+ejecutan donde el sistema los permite (Linux). En Windows sin privilegios de
+administrador quedan omitidas y el motivo se muestra en la salida.
+"""
+
+import http.client
+import importlib.util
+import io
+import json
+import os
+import re
+import shutil
+import stat
+import sys
+import tarfile
+import tempfile
+import threading
+import types
+import unittest
+import zipfile
+from urllib.parse import urlencode
+
+RAIZ_REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+CODIGO = os.environ.get("PAAS_CODIGO", os.path.join(RAIZ_REPO, "panel"))
+
+
+def cargar(nombre):
+    """Importa panel.py, watcher.py o deteccion.py desde la carpeta CODIGO."""
+    if CODIGO not in sys.path:
+        sys.path.insert(0, CODIGO)
+    spec = importlib.util.spec_from_file_location("bajo_prueba_" + nombre,
+                                                  os.path.join(CODIGO, nombre + ".py"))
+    modulo = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(modulo)
+    return modulo
+
+
+def _puede_enlazar():
+    d = tempfile.mkdtemp()
+    try:
+        os.symlink(os.path.join(d, "a"), os.path.join(d, "b"))
+        return True
+    except (OSError, NotImplementedError, AttributeError):
+        return False
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+PUEDE_ENLAZAR = _puede_enlazar()
+SIN_ENLACES = ("el sistema no permite crear enlaces simbolicos "
+               "(en Windows requiere modo desarrollador o administrador)")
+SIN_FIFO = "el sistema no tiene tuberias con nombre (os.mkfifo solo existe en POSIX)"
+
+DOCKERFILE = b"FROM nginx:alpine\nCOPY . /usr/share/nginx/html\n"
+
+
+def values(app="tienda", propio="", base="paas.local", max_rep=2):
+    return ('appName: "%s"\n'
+            'image:\n  repository: "nginx"\n  tag: "alpine"\n  pullPolicy: IfNotPresent\n\n'
+            'replicaCount: 1\n\n'
+            'autoscaling:\n  enabled: true\n  minReplicas: 1\n  maxReplicas: %d\n  targetCPU: 70\n\n'
+            'env: []\n\ncontainerPort: 80\n\n'
+            'dominio:\n  base: "%s"\n  propio: "%s"\n  tls: false\n  emisor: "letsencrypt-prod"\n\n'
+            'rateLimit:\n  enabled: true\n  peticionesPorMinuto: 100\n  conexionesSimultaneas: 5\n'
+            % (app, max_rep, base, propio))
+
+
+def registro_con(ruta, hosts):
+    os.makedirs(os.path.dirname(ruta), exist_ok=True)
+    with open(ruta, "w", encoding="utf-8") as fh:
+        json.dump({"hosts": {h: {"inquilino": ns} for h, ns in hosts.items()}}, fh)
+
+
+def tar_con(miembros):
+    """miembros: lista de (TarInfo, bytes o None)."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as t:
+        for info, datos in miembros:
+            if datos is not None:
+                info.size = len(datos)
+                t.addfile(info, io.BytesIO(datos))
+            else:
+                t.addfile(info)
+    return buf.getvalue()
+
+
+def archivo_tar(nombre, datos):
+    return tarfile.TarInfo(nombre), datos
+
+
+def enlace_tar(nombre, destino, duro=False):
+    info = tarfile.TarInfo(nombre)
+    info.type = tarfile.LNKTYPE if duro else tarfile.SYMTYPE
+    info.linkname = destino
+    return info, None
+
+
+def zip_con_enlace():
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr("Dockerfile", DOCKERFILE)
+        info = zipfile.ZipInfo("secreto")
+        info.external_attr = (stat.S_IFLNK | 0o777) << 16
+        z.writestr(info, "/etc/shadow")
+    return buf.getvalue()
+
+
+class WatcherBase(unittest.TestCase):
+    """Watcher aislado en una carpeta temporal y con docker, minikube y helm simulados."""
+
+    def setUp(self):
+        self.w = cargar("watcher")
+        self.tmp = tempfile.mkdtemp(prefix="paas-prueba-")
+        self.admin = os.path.join(self.tmp, "admin")
+        os.makedirs(self.admin)
+        self.w.RAIZ = os.path.join(self.tmp, "clientes")
+        self.w.ESTADO = os.path.join(self.admin, "estado.json")
+        self.w.BITACORA = os.path.join(self.admin, "despliegues.log")
+        self.w.REGISTRO_DOMINIOS = os.path.join(self.admin, "dominios.json")
+        self.w.CONSTRUCCIONES = os.path.join(self.admin, "construcciones.json")
+        self.w.DOMINIO_BASE = "paas.local"
+        self.w.registrar = lambda mensaje: None
+        self.llamadas = []
+        self.w.subprocess.run = self._ejecutar
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _ejecutar(self, cmd, **kw):
+        llamada = {"cmd": list(cmd)}
+        if cmd[0] == "docker":
+            contexto = cmd[-1]
+            dockerfile = cmd[cmd.index("--file") + 1]
+            with open(dockerfile, "rb") as fh:
+                llamada["dockerfile"] = fh.read()
+            llamada["archivos"] = sorted(os.listdir(contexto))
+        self.llamadas.append(llamada)
+        salida = "NAME: x\nSTATUS: deployed\nREVISION: 1\n" if cmd[0] == "helm" else ""
+        return types.SimpleNamespace(returncode=0, stdout=salida, stderr="")
+
+    def helm_llamado(self):
+        return any(c["cmd"][0] == "helm" for c in self.llamadas)
+
+    def docker_llamado(self):
+        return [c for c in self.llamadas if c["cmd"][0] == "docker"]
+
+    def cliente(self, nombre, texto_values):
+        carpeta = os.path.join(self.w.RAIZ, nombre)
+        os.makedirs(carpeta, exist_ok=True)
+        ruta = os.path.join(carpeta, "values.yaml")
+        with open(ruta, "w", encoding="utf-8") as fh:
+            fh.write(texto_values)
+        return ruta
+
+    def desplegar(self, cliente, ruta):
+        entrada = {}
+        ok = self.w.desplegar(cliente, self.w.CLIENTES[cliente], ruta, entrada)
+        return ok, entrada
+
+
+# ============================================================ 1. colision de dominios
+class ColisionDominiosWatcher(WatcherBase):
+    """El watcher es la ultima barrera: el panel puede ser evadido."""
+
+    def test_rechaza_subdominio_de_otro_inquilino(self):
+        registro_con(self.w.REGISTRO_DOMINIOS, {"tienda.paas.local": "super-selectos"})
+        ruta = self.cliente("almacenes-siman", values(app="tienda"))
+        ok, entrada = self.desplegar("almacenes-siman", ruta)
+        self.assertFalse(self.helm_llamado(), "helm se ejecuto con el subdominio de otro cliente")
+        self.assertFalse(ok)
+        self.assertIn("dominio", (entrada.get("motivo") or "").lower())
+
+    def test_rechaza_variante_en_mayusculas(self):
+        registro_con(self.w.REGISTRO_DOMINIOS, {"tienda.paas.local": "super-selectos"})
+        ruta = self.cliente("almacenes-siman", values(app="Tienda"))
+        ok, _ = self.desplegar("almacenes-siman", ruta)
+        self.assertFalse(self.helm_llamado(), "'Tienda' produce el mismo host que 'tienda'")
+
+    def test_rechaza_dominio_propio_de_otro_inquilino(self):
+        registro_con(self.w.REGISTRO_DOMINIOS, {"tienda.ejemplo.com": "super-selectos"})
+        ruta = self.cliente("almacenes-siman", values(app="siman", propio="tienda.ejemplo.com"))
+        ok, _ = self.desplegar("almacenes-siman", ruta)
+        self.assertFalse(self.helm_llamado(), "helm se ejecuto con el dominio propio de otro cliente")
+
+    def test_rechaza_base_manipulada(self):
+        ruta = self.cliente("almacenes-siman", values(app="siman", base="victima.com"))
+        ok, _ = self.desplegar("almacenes-siman", ruta)
+        self.assertFalse(self.helm_llamado(), "el cliente cambio el dominio base de la plataforma")
+
+    def test_el_dueno_puede_redesplegar_y_queda_registrado(self):
+        registro_con(self.w.REGISTRO_DOMINIOS, {"tienda.paas.local": "super-selectos"})
+        ruta = self.cliente("super-selectos", values(app="tienda", propio="tienda.ejemplo.com"))
+        ok, _ = self.desplegar("super-selectos", ruta)
+        self.assertTrue(ok)
+        with open(self.w.REGISTRO_DOMINIOS, encoding="utf-8") as fh:
+            hosts = json.load(fh)["hosts"]
+        self.assertEqual(hosts["tienda.ejemplo.com"]["inquilino"], "super-selectos")
+
+    def test_cambiar_de_nombre_libera_el_anterior(self):
+        registro_con(self.w.REGISTRO_DOMINIOS, {"tienda.paas.local": "super-selectos"})
+        ruta = self.cliente("super-selectos", values(app="tienda2"))
+        self.assertTrue(self.desplegar("super-selectos", ruta)[0])
+        with open(self.w.REGISTRO_DOMINIOS, encoding="utf-8") as fh:
+            hosts = json.load(fh)["hosts"]
+        self.assertNotIn("tienda.paas.local", hosts)
+        self.assertEqual(hosts["tienda2.paas.local"]["inquilino"], "super-selectos")
+
+
+class ColisionDominiosPanel(unittest.TestCase):
+    """Prueba de caja negra contra el servidor HTTP del panel."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp(prefix="paas-panel-")
+        os.environ["PAAS_BASE"] = cls.tmp
+        cls.p = cargar("panel")
+        cls.p.REGISTRO = os.path.join(cls.tmp, "clientes.json")
+        cls.p.REGISTRO_DOMINIOS = os.path.join(cls.tmp, "admin", "dominios.json")
+        cls.p.DOMINIO_BASE = "paas.local"
+        registro_con(cls.p.REGISTRO_DOMINIOS, {"tienda.paas.local": "super-selectos",
+                                               "tienda.ejemplo.com": "super-selectos"})
+        clientes = {}
+        for usuario, ns, app in (("a", "super-selectos", "tienda"), ("b", "almacenes-siman", "siman")):
+            carpeta = os.path.join(cls.tmp, ns)
+            os.makedirs(carpeta)
+            ruta = os.path.join(carpeta, "values.yaml")
+            with open(ruta, "w", encoding="utf-8") as fh:
+                fh.write(values(app=app))
+            sal, h = cls.p.hashear("clave-de-prueba")
+            clientes[usuario] = {"nombre": usuario.upper(), "namespace": ns, "archivo": ruta,
+                                 "sal": sal, "hash": h,
+                                 "plan": {"maxReplicas": 3, "maxRpm": 300, "maxConexiones": 10}}
+        cls.p.guardar_registro(clientes)
+        cls.values_b = clientes["b"]["archivo"]
+        cls.p.Manejador.log_message = lambda *a, **k: None
+        cls.srv = cls.p.ThreadingHTTPServer(("127.0.0.1", 0), cls.p.Manejador)
+        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        cls.puerto = cls.srv.server_address[1]
+        cls.cookie = cls._entrar("b")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.srv.shutdown()
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    @classmethod
+    def _peticion(cls, metodo, ruta, campos=None, cookie=None):
+        c = http.client.HTTPConnection("127.0.0.1", cls.puerto, timeout=10)
+        cuerpo = urlencode(campos or {}, doseq=True)
+        cab = {"Content-Type": "application/x-www-form-urlencoded"}
+        if cookie:
+            cab["Cookie"] = cookie
+        c.request(metodo, ruta, cuerpo if metodo == "POST" else None, cab)
+        r = c.getresponse()
+        return r.status, r.getheader("Set-Cookie") or "", r.read().decode("utf-8", "replace")
+
+    @classmethod
+    def _entrar(cls, usuario):
+        _, galleta, _ = cls._peticion("POST", "/acceder",
+                                      {"usuario": usuario, "contrasena": "clave-de-prueba"})
+        return galleta.split(";")[0]
+
+    def _csrf(self):
+        _, _, html = self._peticion("GET", "/despliegue", cookie=self.cookie)
+        return re.search(r'name="csrf" value="([^"]+)"', html).group(1)
+
+    def _values_b(self):
+        with open(self.values_b, encoding="utf-8") as fh:
+            return fh.read()
+
+    def setUp(self):
+        with open(self.values_b, "w", encoding="utf-8") as fh:
+            fh.write(values(app="siman"))
+
+    def test_no_acepta_el_nombre_de_otro_inquilino(self):
+        self._peticion("POST", "/guardar/despliegue", {
+            "csrf": self._csrf(), "seccion_escalado": "1", "appName": "tienda",
+            "containerPort": "80", "replicaCount": "1", "minReplicas": "1",
+            "maxReplicas": "2", "targetCPU": "70", "autoscaling": "on"}, self.cookie)
+        self.assertNotIn('appName: "tienda"', self._values_b(),
+                         "el panel guardo el nombre de aplicacion de otro cliente")
+
+    def test_no_acepta_el_dominio_propio_de_otro_inquilino(self):
+        self._peticion("POST", "/guardar/dominios", {
+            "csrf": self._csrf(), "seccion_dominio": "1",
+            "dominioPropio": "tienda.ejemplo.com"}, self.cookie)
+        self.assertNotIn("tienda.ejemplo.com", self._values_b(),
+                         "el panel guardo el dominio propio de otro cliente")
+
+    def test_el_editor_yaml_tampoco_lo_acepta(self):
+        self._peticion("POST", "/guardar/configuracion", {
+            "csrf": self._csrf(), "contenido": values(app="tienda")}, self.cookie)
+        self.assertNotIn('appName: "tienda"', self._values_b(),
+                         "el editor YAML guardo el nombre de aplicacion de otro cliente")
+
+    def test_no_acepta_el_dominio_base_como_propio(self):
+        self._peticion("POST", "/guardar/dominios", {
+            "csrf": self._csrf(), "seccion_dominio": "1", "dominioPropio": "paas.local"}, self.cookie)
+        self.assertNotIn('propio: "paas.local"', self._values_b())
+
+    def test_un_nombre_libre_se_guarda(self):
+        self._peticion("POST", "/guardar/despliegue", {
+            "csrf": self._csrf(), "seccion_escalado": "1", "appName": "siman-nueva",
+            "containerPort": "80", "replicaCount": "1", "minReplicas": "1",
+            "maxReplicas": "2", "targetCPU": "70", "autoscaling": "on"}, self.cookie)
+        self.assertIn('appName: "siman-nueva"', self._values_b())
+
+
+# ============================================================ 2. enlaces en el contexto
+class EnlacesEnDeteccion(unittest.TestCase):
+    def setUp(self):
+        self.d = cargar("deteccion")
+
+    def _tipo(self, nombre, datos):
+        return self.d.inspeccionar(nombre, datos)["tipo"]
+
+    def test_tar_con_enlace_simbolico_a_un_secreto(self):
+        datos = tar_con([archivo_tar("Dockerfile", DOCKERFILE), enlace_tar("secreto", "/etc/shadow")])
+        self.assertEqual(self._tipo("ctx.tar.gz", datos), "rechazado")
+
+    def test_tar_con_enlace_simbolico_relativo(self):
+        datos = tar_con([archivo_tar("Dockerfile", DOCKERFILE), enlace_tar("kube", "../../.kube/config")])
+        self.assertEqual(self._tipo("ctx.tar.gz", datos), "rechazado")
+
+    def test_tar_con_enlace_duro(self):
+        datos = tar_con([archivo_tar("Dockerfile", DOCKERFILE), enlace_tar("copia", "/etc/passwd", duro=True)])
+        self.assertEqual(self._tipo("ctx.tar.gz", datos), "rechazado")
+
+    def test_tar_con_dispositivo(self):
+        info = tarfile.TarInfo("disco")
+        info.type = tarfile.BLKTYPE
+        datos = tar_con([archivo_tar("Dockerfile", DOCKERFILE), (info, None)])
+        self.assertEqual(self._tipo("ctx.tar.gz", datos), "rechazado")
+
+    def test_zip_con_enlace_simbolico(self):
+        self.assertEqual(self._tipo("ctx.zip", zip_con_enlace()), "rechazado")
+
+    def test_contexto_normal_se_acepta(self):
+        datos = tar_con([archivo_tar("Dockerfile", DOCKERFILE), archivo_tar("index.html", b"<h1>ok</h1>")])
+        self.assertEqual(self._tipo("ctx.tar.gz", datos), "contexto")
+
+
+class EnlacesEnWatcher(WatcherBase):
+    """El watcher vuelve a comprobarlo: no confia en lo que dejo el panel."""
+
+    def _extraer(self, nombre, datos):
+        origen = os.path.join(self.tmp, nombre)
+        with open(origen, "wb") as fh:
+            fh.write(datos)
+        destino = os.path.join(self.tmp, "destino")
+        os.makedirs(destino, exist_ok=True)
+        return self.w.extraer_contexto(origen, destino), destino
+
+    def test_tar_con_enlace_simbolico(self):
+        datos = tar_con([archivo_tar("Dockerfile", DOCKERFILE), enlace_tar("secreto", "/etc/shadow")])
+        with self.assertRaises(ValueError):
+            self._extraer("ctx.tar.gz", datos)
+
+    def test_tar_con_enlace_duro(self):
+        datos = tar_con([archivo_tar("Dockerfile", DOCKERFILE), enlace_tar("copia", "Dockerfile", duro=True)])
+        with self.assertRaises(ValueError):
+            self._extraer("ctx.tar.gz", datos)
+
+    def test_zip_con_enlace_simbolico(self):
+        with self.assertRaises(ValueError):
+            self._extraer("ctx.zip", zip_con_enlace())
+
+    @unittest.skipUnless(PUEDE_ENLAZAR, SIN_ENLACES)
+    def test_posix_el_enlace_no_llega_al_contexto(self):
+        """En Linux el codigo vulnerable crea el enlace dentro del contexto de construccion."""
+        datos = tar_con([archivo_tar("Dockerfile", DOCKERFILE), enlace_tar("secreto", "/etc/hostname")])
+        try:
+            self._extraer("ctx.tar.gz", datos)
+        except Exception:
+            pass
+        destino = os.path.join(self.tmp, "destino")
+        enlaces = [n for n in os.listdir(destino) if os.path.islink(os.path.join(destino, n))]
+        self.assertEqual(enlaces, [], "el contexto contiene enlaces: %s" % enlaces)
+
+
+# ============================================================ 3. solicitud.json en build/
+class SolicitudDeConstruccion(WatcherBase):
+
+    def _preparar(self, solicitud, archivos=None):
+        carpeta = os.path.join(self.w.RAIZ, "super-selectos", "build")
+        os.makedirs(carpeta, exist_ok=True)
+        for nombre, datos in (archivos or {"Dockerfile": DOCKERFILE}).items():
+            with open(os.path.join(carpeta, nombre), "wb") as fh:
+                fh.write(datos)
+        base = {"archivo": "Dockerfile", "nombre_original": "Dockerfile", "tipo": "dockerfile",
+                "formato": "texto", "imagen_base": "nginx:alpine", "etiqueta": "b1",
+                "etiqueta_app": "tienda", "cliente": "a"}
+        base.update(solicitud)
+        with open(os.path.join(carpeta, "solicitud.json"), "w", encoding="utf-8") as fh:
+            json.dump(base, fh)
+        return carpeta
+
+    def _construir(self, carpeta):
+        return self.w.construir_imagen("super-selectos", self.w.CLIENTES["super-selectos"], carpeta, {})
+
+    @staticmethod
+    def _foto(carpeta):
+        foto = {}
+        for nombre in sorted(os.listdir(carpeta)):
+            with open(os.path.join(carpeta, nombre), "rb") as fh:
+                foto[nombre] = fh.read()
+        return foto
+
+    def test_archivo_fuera_de_build_no_llega_al_contexto(self):
+        secreto = os.path.join(self.admin, "kubeconfig")
+        with open(secreto, "wb") as fh:
+            fh.write(b"FROM scratch\n# client-key-data: SECRETO-DEL-SERVIDOR\n")
+        carpeta = self._preparar({"archivo": "../../../admin/kubeconfig"})
+        self._construir(carpeta)
+        filtrado = [c for c in self.docker_llamado() if b"SECRETO-DEL-SERVIDOR" in c["dockerfile"]]
+        self.assertEqual(filtrado, [], "un archivo del servidor se uso como Dockerfile")
+
+    def test_etiqueta_no_valida_no_llega_a_docker(self):
+        carpeta = self._preparar({"etiqueta": "latest --network=host"})
+        self._construir(carpeta)
+        self.assertEqual(self.docker_llamado(), [], "docker recibio una etiqueta sin validar")
+
+    def test_el_watcher_no_escribe_en_build(self):
+        carpeta = self._preparar({})
+        antes = self._foto(carpeta)
+        self.assertTrue(self._construir(carpeta))
+        self.assertEqual(self._foto(carpeta), antes,
+                         "el watcher (paas-admin) escribio en build/, que controla el cliente")
+
+    def test_no_reconstruye_la_misma_solicitud(self):
+        carpeta = self._preparar({})
+        self.assertTrue(self._construir(carpeta))
+        self.assertIsNone(self._construir(carpeta))
+        self.assertEqual(len(self.docker_llamado()), 1)
+
+    @unittest.skipUnless(PUEDE_ENLAZAR, SIN_ENLACES)
+    def test_posix_solicitud_enlazada_a_archivo_del_administrador(self):
+        """Antes: tras construir, el watcher reescribia el destino del enlace con sus permisos."""
+        carpeta = self._preparar({})
+        objetivo = os.path.join(self.admin, "estado-ajeno.json")
+        with open(os.path.join(carpeta, "solicitud.json"), "rb") as fh:
+            contenido = fh.read()
+        with open(objetivo, "wb") as fh:
+            fh.write(contenido)
+        os.remove(os.path.join(carpeta, "solicitud.json"))
+        os.symlink(objetivo, os.path.join(carpeta, "solicitud.json"))
+        self._construir(carpeta)
+        with open(objetivo, "rb") as fh:
+            self.assertEqual(fh.read(), contenido, "el watcher escribio a traves del enlace")
+
+    @unittest.skipUnless(PUEDE_ENLAZAR, SIN_ENLACES)
+    def test_posix_dockerfile_enlazado_a_un_secreto(self):
+        secreto = os.path.join(self.admin, "kubeconfig")
+        with open(secreto, "wb") as fh:
+            fh.write(b"FROM scratch\n# SECRETO-DEL-SERVIDOR\n")
+        carpeta = self._preparar({}, archivos={})
+        os.symlink(secreto, os.path.join(carpeta, "Dockerfile"))
+        self._construir(carpeta)
+        filtrado = [c for c in self.docker_llamado() if b"SECRETO-DEL-SERVIDOR" in c["dockerfile"]]
+        self.assertEqual(filtrado, [], "el watcher siguio el enlace hasta un archivo del servidor")
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), SIN_FIFO)
+    def test_posix_solicitud_como_tuberia_no_bloquea(self):
+        carpeta = self._preparar({})
+        os.remove(os.path.join(carpeta, "solicitud.json"))
+        os.mkfifo(os.path.join(carpeta, "solicitud.json"))
+        hilo = threading.Thread(target=self._construir, args=(carpeta,), daemon=True)
+        hilo.start()
+        hilo.join(5)
+        self.assertFalse(hilo.is_alive(), "el watcher quedo bloqueado leyendo una tuberia")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

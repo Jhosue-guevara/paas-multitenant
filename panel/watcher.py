@@ -31,6 +31,13 @@ ESTADO = os.environ.get("PAAS_ESTADO", "/opt/paas/estado.json")
 BITACORA = os.environ.get("PAAS_BITACORA", "/opt/paas/despliegues.log")
 INTERVALO = int(os.environ.get("PAAS_INTERVALO", "10"))
 
+# Zona del administrador: solo paas-admin escribe aqui. El panel lee el
+# registro de dominios para avisar antes, pero la decision la toma el watcher.
+DOMINIO_BASE = os.environ.get("PAAS_DOMINIO_BASE", "paas.local")
+REGISTRO_DOMINIOS = os.environ.get("PAAS_DOMINIOS", "/opt/paas/dominios.json")
+CONSTRUCCIONES = os.environ.get("PAAS_CONSTRUCCIONES", "/opt/paas/construcciones.json")
+SEGURO_DOMINIO = re.compile(r"^[a-z0-9]([a-z0-9.\-]{0,61}[a-z0-9])?$")
+
 # Que cliente corresponde a que namespace y que release de Helm
 CLIENTES = {
     "super-selectos": {"namespace": "super-selectos", "release": "tienda-selectos"},
@@ -66,29 +73,129 @@ def registrar(mensaje):
 HISTORIAL_MAX = 30
 
 
-def leer_historial(carpeta):
+def leer_regular(ruta, maximo):
     """
-    La carpeta del cliente tambien la escribe paas-cliente, asi que el archivo
-    no es de fiar: no se siguen enlaces, se limita el tamano y solo se
-    conservan entradas con forma de diccionario.
+    Lee un archivo que pudo haber preparado el cliente. No sigue enlaces, no
+    se bloquea con tuberias, solo acepta archivos regulares y limita el tamano.
+    Devuelve los bytes o lanza ValueError con el motivo.
     """
+    nombre = os.path.basename(ruta)
+    banderas = (os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
     try:
-        # O_NONBLOCK: si alguien pone una tuberia con ese nombre, abrirla no
-        # bloquea al watcher, que atiende a todos los clientes en serie.
-        fd = os.open(os.path.join(carpeta, "historial.json"),
-                     os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+        fd = os.open(ruta, banderas)
+    except OSError as err:
+        raise ValueError("no se pudo abrir %s (%s)" % (nombre, err.strerror or err))
+    try:
         info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_size > 512 * 1024:
-            os.close(fd)
-            return []
-        with os.fdopen(fd, "r", encoding="utf-8") as fh:
-            texto = fh.read(512 * 1024 + 1)
-        if len(texto) > 512 * 1024:
-            return []
-        h = json.loads(texto)
-        return [x for x in h if isinstance(x, dict)] if isinstance(h, list) else []
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("%s no es un archivo regular" % nombre)
+        if info.st_size > maximo:
+            raise ValueError("%s supera el tamano permitido" % nombre)
+        partes, total = [], 0
+        while True:
+            bloque = os.read(fd, 65536)
+            if not bloque:
+                break
+            total += len(bloque)
+            if total > maximo:
+                raise ValueError("%s supera el tamano permitido" % nombre)
+            partes.append(bloque)
+        return b"".join(partes)
+    finally:
+        os.close(fd)
+
+
+def leer_json(ruta, maximo=512 * 1024):
+    try:
+        return json.loads(leer_regular(ruta, maximo).decode("utf-8"))
     except Exception:
-        return []
+        return None
+
+
+def escribir_json_admin(ruta, datos, modo=0o644):
+    """Escritura atomica en la zona del administrador."""
+    carpeta = os.path.dirname(ruta) or "."
+    fd, tmp = tempfile.mkstemp(prefix=".paas-", suffix=".json", dir=carpeta)
+    try:
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, modo)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(datos, fh, indent=2, ensure_ascii=False)
+        os.replace(tmp, ruta)
+        tmp = None
+    finally:
+        if tmp:
+            try:
+                os.remove(tmp)
+            except Exception:
+                pass
+
+
+def leer_historial(carpeta):
+    """La carpeta del cliente tambien la escribe paas-cliente: no es de fiar."""
+    h = leer_json(os.path.join(carpeta, "historial.json"))
+    return [x for x in h if isinstance(x, dict)] if isinstance(h, list) else []
+
+
+# ------------------------------------------------------------ registro de dominios
+def etiqueta_dns(app):
+    """La misma regla que el panel y el chart: minusculas, solo letras, numeros y guion."""
+    return re.sub(r"[^a-z0-9\-]", "", str(app).lower()) or "app"
+
+
+def dominios_del_values(texto):
+    """
+    Devuelve (hosts, errores) a partir del values.yaml del cliente.
+    Los hosts se calculan igual que en templates/ingress.yaml.
+    """
+    def valor(clave):
+        m = re.search(r'^\s*%s:\s*"?([^"\n#]*)"?' % re.escape(clave), texto, re.M)
+        return m.group(1).strip() if m else ""
+
+    errores = []
+    base = valor("base")
+    if base != DOMINIO_BASE:
+        errores.append("el dominio base debe ser %s, no '%s'" % (DOMINIO_BASE, base[:60]))
+    hosts = ["%s.%s" % (etiqueta_dns(valor("appName")), DOMINIO_BASE)]
+    propio = valor("propio").lower()
+    if propio:
+        if not SEGURO_DOMINIO.match(propio):
+            errores.append("el dominio propio '%s' no es valido" % propio[:60])
+        elif propio == DOMINIO_BASE or propio.endswith("." + DOMINIO_BASE):
+            errores.append("el dominio propio no puede pertenecer a %s" % DOMINIO_BASE)
+        else:
+            hosts.append(propio)
+    return hosts, errores
+
+
+def leer_registro_dominios():
+    reg = leer_json(REGISTRO_DOMINIOS, 1024 * 1024)
+    hosts = reg.get("hosts") if isinstance(reg, dict) else None
+    return {h: v for h, v in (hosts or {}).items() if isinstance(v, dict)}
+
+
+def dominios_ajenos(hosts, inquilino):
+    reg = leer_registro_dominios()
+    return [h for h in hosts if reg.get(h, {}).get("inquilino") not in (None, inquilino)]
+
+
+def reservar_dominios(hosts, inquilino, liberar=True):
+    """
+    Asigna los hosts al inquilino. Con liberar=True suelta los que tenia y ya
+    no usa (por ejemplo, al cambiar el nombre de la aplicacion). Nunca quita
+    un host a otro inquilino.
+    """
+    reg = leer_registro_dominios()
+    if liberar:
+        reg = {h: v for h, v in reg.items() if v.get("inquilino") != inquilino or h in hosts}
+    for h in hosts:
+        if reg.get(h, {}).get("inquilino") in (None, inquilino):
+            reg.setdefault(h, {"inquilino": inquilino, "desde": iso()})
+    try:
+        escribir_json_admin(REGISTRO_DOMINIOS, {"hosts": reg})
+    except Exception as err:
+        registrar("No se pudo guardar el registro de dominios: %s" % err)
 
 
 def anotar(carpeta, entrada):
@@ -208,19 +315,30 @@ def extraer_contexto(origen, destino):
     no se fia de nada que venga del lado del cliente.
     """
     def ruta_segura(nombre):
-        return not (nombre.startswith("/") or ".." in nombre.split("/"))
+        partes = nombre.replace("\\", "/").split("/")
+        return not (nombre.startswith(("/", "\\")) or ".." in partes or ":" in partes[0])
 
     if origen.endswith((".tar.gz", ".tgz", ".tar", ".tar.bz2", ".tar.xz")):
         with tarfile.open(origen) as t:
-            miembros = [m for m in t.getmembers() if ruta_segura(m.name)]
-            if len(miembros) != len(t.getmembers()):
-                raise ValueError("el contexto contiene rutas fuera del directorio")
-            t.extractall(destino, members=miembros)
+            miembros = t.getmembers()
+            for m in miembros:
+                if not ruta_segura(m.name):
+                    raise ValueError("el contexto contiene rutas fuera del directorio (%s)" % m.name[:60])
+                # Solo archivos y carpetas: un enlace (simbolico o duro), un
+                # dispositivo o una tuberia expondrian ficheros del servidor.
+                if not (m.isfile() or m.isdir()):
+                    raise ValueError("el contexto contiene un enlace o archivo especial (%s)" % m.name[:60])
+            try:
+                t.extractall(destino, members=miembros, filter="data")
+            except TypeError:                 # Python sin filtros de extraccion
+                t.extractall(destino, members=miembros)
     elif origen.endswith(".zip"):
         with zipfile.ZipFile(origen) as z:
-            nombres = z.namelist()
-            if any(not ruta_segura(n) for n in nombres):
-                raise ValueError("el contexto contiene rutas fuera del directorio")
+            for info in z.infolist():
+                if not ruta_segura(info.filename):
+                    raise ValueError("el contexto contiene rutas fuera del directorio (%s)" % info.filename[:60])
+                if stat.S_IFMT(info.external_attr >> 16) not in (0, stat.S_IFREG, stat.S_IFDIR):
+                    raise ValueError("el contexto contiene un enlace o archivo especial (%s)" % info.filename[:60])
             z.extractall(destino)
     else:
         shutil.copy(origen, os.path.join(destino, "Dockerfile"))
@@ -234,6 +352,13 @@ def extraer_contexto(origen, destino):
     if not os.path.exists(os.path.join(destino, "Dockerfile")):
         raise ValueError("no se encontro el Dockerfile en el contexto")
     return destino
+
+
+# Nombres que el panel usa al depositar la subida (registrar_construccion).
+ARCHIVOS_DE_SUBIDA = {"Dockerfile", "contexto.tar.gz", "contexto.tar", "contexto.zip",
+                      "contexto.tar.bz2", "contexto.tar.xz"}
+ETIQUETA_IMAGEN = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.\-]{0,127}$")
+MAX_SUBIDA = 24 * 1024 * 1024
 
 
 def construir_imagen(cliente, conf, carpeta, entrada=None):
@@ -252,35 +377,62 @@ def construir_imagen(cliente, conf, carpeta, entrada=None):
             entrada["detalle"] = [linea[:200] for linea in detalle[-12:]]
         return False
 
+    # build/ la escribe el panel (paas-cliente): todo lo que hay ahi es dato
+    # del cliente. El watcher solo lee, y lo hace sin seguir enlaces. El estado
+    # "ya construida" vive en la zona del administrador, no en build/.
     solicitud_ruta = os.path.join(carpeta, "solicitud.json")
-    if not os.path.exists(solicitud_ruta):
+    if not os.path.lexists(solicitud_ruta):
         return None
     try:
-        with open(solicitud_ruta, "r", encoding="utf-8") as fh:
-            sol = json.load(fh)
+        crudo = leer_regular(solicitud_ruta, 64 * 1024)
+        sol = json.loads(crudo.decode("utf-8"))
+        if not isinstance(sol, dict):
+            raise ValueError("la solicitud no es un objeto JSON")
     except Exception as err:
-        registrar("ERROR  %s -> solicitud ilegible: %s" % (cliente, err))
-        return fallo("La solicitud de construccion esta danada.")
+        registrar("ERROR  %s -> solicitud no valida: %s" % (cliente, err))
+        return fallo("La solicitud de construccion no es valida.")
 
-    if sol.get("construida"):
+    huella_sol = hashlib.sha256(crudo).hexdigest()
+    hechas = leer_json(CONSTRUCCIONES) or {}
+    if not isinstance(hechas, dict):
+        hechas = {}
+    if hechas.get(cliente) == huella_sol:
         return None                      # ya se atendio
 
-    origen = os.path.join(carpeta, sol["archivo"])
-    if not os.path.exists(origen):
-        registrar("ERROR  %s -> falta el archivo %s" % (cliente, sol["archivo"]))
-        return fallo("No se encontro el archivo enviado.")
+    archivo = sol.get("archivo")
+    if archivo not in ARCHIVOS_DE_SUBIDA:
+        registrar("RECHAZADO  %s -> la solicitud apunta a '%s'" % (cliente, str(archivo)[:80]))
+        return fallo("La solicitud apunta a un archivo no permitido.")
+    etiqueta = str(sol.get("etiqueta", ""))
+    if not ETIQUETA_IMAGEN.match(etiqueta):
+        registrar("RECHAZADO  %s -> etiqueta de imagen no valida: %r" % (cliente, etiqueta[:80]))
+        return fallo("La etiqueta de la imagen no es valida.")
 
     app = re.sub(r"[^a-z0-9._\-]", "", str(sol.get("etiqueta_app", cliente)).lower()) or cliente
-    imagen = "paas/%s:%s" % (app, sol["etiqueta"])
+    imagen = "paas/%s:%s" % (app, etiqueta)
 
     registrar("CONSTRUYENDO  %s -> %s" % (cliente, imagen))
     registrar("   origen: %s (%s, base %s)"
-              % (sol["nombre_original"], sol["formato"], sol.get("imagen_base")))
+              % (str(sol.get("nombre_original", ""))[:80], str(sol.get("formato", ""))[:20],
+                 str(sol.get("imagen_base", ""))[:80]))
 
     temporal = tempfile.mkdtemp(prefix="paas-build-")
     try:
+        # Se copia la subida a la carpeta temporal del watcher y se trabaja
+        # sobre la copia: si el archivo de build/ fuera un enlace a un secreto
+        # del servidor, leer_regular lo rechaza aqui.
         try:
-            contexto = extraer_contexto(origen, temporal)
+            datos = leer_regular(os.path.join(carpeta, archivo), MAX_SUBIDA)
+        except ValueError as err:
+            registrar("RECHAZADO  %s -> %s" % (cliente, err))
+            return fallo("El archivo enviado no es valido: %s." % err)
+        copia = os.path.join(temporal, "subida-" + archivo)
+        with open(copia, "wb") as fh:
+            fh.write(datos)
+        destino = os.path.join(temporal, "contexto")
+        os.mkdir(destino)
+        try:
+            contexto = extraer_contexto(copia, destino)
         except Exception as err:
             registrar("RECHAZADO  %s -> %s" % (cliente, err))
             return fallo("El contexto fue rechazado: %s." % err)
@@ -319,10 +471,11 @@ def construir_imagen(cliente, conf, carpeta, entrada=None):
                          (r2.stderr or "").strip().splitlines())
         registrar("   imagen cargada en los nodos del cluster")
 
-        sol["construida"] = datetime.datetime.now().isoformat(timespec="seconds")
-        sol["imagen"] = imagen
-        with open(solicitud_ruta, "w", encoding="utf-8") as fh:
-            json.dump(sol, fh, indent=2, ensure_ascii=False)
+        hechas[cliente] = huella_sol
+        try:
+            escribir_json_admin(CONSTRUCCIONES, hechas, modo=0o600)
+        except Exception as err:
+            registrar("No se pudo guardar el registro de construcciones: %s" % err)
         return True
     finally:
         shutil.rmtree(temporal, ignore_errors=True)
@@ -338,6 +491,22 @@ def desplegar(cliente, conf, ruta, entrada=None):
         registrar("RECHAZADO  %s -> %s" % (cliente, "; ".join(fallas)))
         entrada["motivo"] = "La configuracion no cumple el plan."
         entrada["detalle"] = fallas
+        return False
+
+    # Dominios: el panel ya aviso, pero puede ser evadido. Aqui se decide.
+    try:
+        texto = leer_regular(ruta, 64 * 1024).decode("utf-8", "replace")
+    except ValueError as err:
+        registrar("RECHAZADO  %s -> %s" % (cliente, err))
+        entrada["motivo"] = "No se pudo leer la configuracion."
+        return False
+    hosts, errores = dominios_del_values(texto)
+    ajenos = dominios_ajenos(hosts, ns)
+    if errores or ajenos:
+        detalle = errores + ["%s ya esta asignado a otro cliente" % h for h in ajenos]
+        registrar("RECHAZADO  %s -> %s" % (cliente, "; ".join(detalle)))
+        entrada["motivo"] = "Un dominio de la configuracion no esta disponible."
+        entrada["detalle"] = detalle
         return False
 
     # Si el cliente envio un Dockerfile, construir la imagen antes de desplegar
@@ -371,6 +540,7 @@ def desplegar(cliente, conf, ruta, entrada=None):
             if linea.startswith("REVISION:"):
                 entrada["revision"] = linea.split(":", 1)[1].strip()
         registrar("OK  %s desplegado" % cliente)
+        reservar_dominios(hosts, ns)
         return True
 
     detalle = (r.stderr or r.stdout).strip().splitlines()
@@ -389,6 +559,7 @@ def main():
     registrar("=" * 60)
 
     estado = cargar_estado()
+    sembrar_dominios()
 
     while True:
         for cliente, conf in CLIENTES.items():
@@ -397,6 +568,22 @@ def main():
             except Exception as err:
                 registrar("ERROR  %s -> fallo inesperado del servicio: %s" % (cliente, err))
         time.sleep(INTERVALO)
+
+
+def sembrar_dominios():
+    """
+    Registra los dominios de los clientes ya desplegados, sin quitar ninguno a
+    otro inquilino: si dos chocaban antes de existir el registro, el segundo
+    queda rechazado en su proximo despliegue.
+    """
+    for cliente, conf in CLIENTES.items():
+        try:
+            texto = leer_regular(os.path.join(RAIZ, cliente, "values.yaml"), 64 * 1024).decode("utf-8", "replace")
+        except ValueError:
+            continue
+        hosts, errores = dominios_del_values(texto)
+        if not errores:
+            reservar_dominios(hosts, conf["namespace"], liberar=False)
 
 
 def atender(cliente, conf, estado):

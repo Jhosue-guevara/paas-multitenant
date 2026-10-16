@@ -53,8 +53,13 @@ Los permisos del sistema de archivos refuerzan la separación:
 ```
 /opt/paas/                        711  paas-admin   atravesable, no listable
 ├── charts/paas-app-chart/        750  paas-admin   el cliente no lo ve
-├── clientes/<cliente>/
-│   └── values.yaml               660  paas-admin:paas-edicion
+├── clientes/<cliente>/                             la escriben panel y watcher: todo lo
+│   ├── values.yaml               660  paas-admin:paas-edicion   que hay aqui es dato del cliente
+│   ├── historial.json            664  paas-admin   lo escribe el watcher, lo lee el panel
+│   └── build/                         paas-cliente subida y solicitud.json; el watcher solo lee
+├── dominios.json                 644  paas-admin   registro de dominios: el panel lo lee,
+│                                                   solo el watcher lo escribe
+├── construcciones.json           600  paas-admin   solicitudes ya construidas
 └── .kube/config                  600  paas-admin
 
 /var/lib/paas-web/

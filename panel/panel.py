@@ -19,6 +19,7 @@ import html
 import time
 import hashlib
 import secrets
+import stat
 import datetime
 import shutil
 import threading
@@ -33,6 +34,9 @@ REGISTRO = os.path.join(BASE, "clientes.json")
 PUERTO = int(os.environ.get("PAAS_PUERTO", "8088"))
 
 DOMINIO_BASE = os.environ.get("PAAS_DOMINIO_BASE", "paas.local")
+# Lo escribe solo el watcher (paas-admin). El panel lo lee para avisar antes
+# de guardar; el watcher vuelve a comprobarlo porque el panel puede evadirse.
+REGISTRO_DOMINIOS = os.environ.get("PAAS_DOMINIOS", "/opt/paas/dominios.json")
 
 DURACION_SESION = 60 * 30          # 30 minutos
 MAX_INTENTOS = 5                   # por IP antes del bloqueo
@@ -402,7 +406,7 @@ def validar_yaml_crudo(texto, plan):
     if propio:
         if not SEGURO_DOMINIO.match(propio):
             errores.append("El dominio propio no tiene un formato valido.")
-        elif propio.endswith("." + DOMINIO_BASE):
+        elif propio == DOMINIO_BASE or propio.endswith("." + DOMINIO_BASE):
             errores.append("No puede usar un subdominio de la plataforma como dominio propio.")
 
     for clave, tope, etq in (("maxReplicas", plan["maxReplicas"], "replicas maximas"),
@@ -435,6 +439,40 @@ def validar_yaml_crudo(texto, plan):
         errores.append("Se admiten como maximo 12 variables de entorno; hay %d." % len(d["env"]))
 
     return (None, errores) if errores else (d, [])
+
+
+def _leer_registro_dominios():
+    """Lectura defensiva: sin seguir enlaces, sin bloquearse y con tope de tamano."""
+    try:
+        fd = os.open(REGISTRO_DOMINIOS, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                     | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
+    except OSError:
+        return {}
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 1024 * 1024:
+            return {}
+        datos = json.loads(os.read(fd, info.st_size + 1).decode("utf-8"))
+        hosts = datos.get("hosts") if isinstance(datos, dict) else None
+        return {h: v for h, v in (hosts or {}).items() if isinstance(v, dict)}
+    except Exception:
+        return {}
+    finally:
+        os.close(fd)
+
+
+def dominios_en_uso_por_otros(d, namespace):
+    """Errores para los dominios de `d` que el registro asigna a otro inquilino."""
+    registro = _leer_registro_dominios()
+    errores = []
+    sub = subdominio(d)
+    if registro.get(sub, {}).get("inquilino") not in (None, namespace):
+        errores.append("El subdominio %s ya pertenece a otro cliente de la plataforma; "
+                       "cambie el nombre de la aplicacion." % sub)
+    propio = str(d.get("dominioPropio", "") or "")
+    if propio and registro.get(propio, {}).get("inquilino") not in (None, namespace):
+        errores.append("El dominio %s ya esta asignado a otro cliente de la plataforma." % propio)
+    return errores
 
 
 def validar(form, plan, actuales=None):
@@ -475,7 +513,7 @@ def validar(form, plan, actuales=None):
         propio = (form.get("dominioPropio", [""])[0] or "").strip().lower()
         if propio and not SEGURO_DOMINIO.match(propio):
             errores.append("El dominio propio no tiene un formato valido.")
-        elif propio and propio.endswith("." + DOMINIO_BASE):
+        elif propio and (propio == DOMINIO_BASE or propio.endswith("." + DOMINIO_BASE)):
             errores.append("No puede usar un subdominio de la plataforma como dominio propio.")
         else:
             d["dominioPropio"] = propio
@@ -1939,6 +1977,8 @@ class Manejador(BaseHTTPRequestHandler):
         if seccion == "configuracion":
             texto = form.get("contenido", [""])[0]
             d, errores = validar_yaml_crudo(texto, perfil["plan"])
+            if not errores:
+                errores = dominios_en_uso_por_otros(d, perfil["namespace"])
             if errores:
                 aviso = _avisos(errores, False)
                 cuerpo = vista_configuracion(perfil, actuales, texto, s["csrf"], editando=True)
@@ -1974,6 +2014,8 @@ class Manejador(BaseHTTPRequestHandler):
             form["tag"] = [etiqueta_local]
 
         d, errores = validar(form, perfil["plan"], actuales)
+        if not errores:
+            errores = dominios_en_uso_por_otros(d, perfil["namespace"])
         if errores:
             responder(d, errores, informe=informe, modo=modo); return
         try:

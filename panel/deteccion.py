@@ -27,6 +27,7 @@ contenido: la primera instruccion efectiva debe ser FROM, ARG o SYNTAX.
 """
 
 import re
+import stat
 import tarfile
 import zipfile
 
@@ -199,10 +200,16 @@ def _revisar_tar(datos, formato):
     modo = {"gzip": "r:gz", "tar": "r:", "bzip2": "r:bz2", "xz": "r:xz"}[formato]
     try:
         with tarfile.open(fileobj=io.BytesIO(datos), mode=modo) as t:
-            nombres = t.getnames()
-            for n in nombres:
-                if n.startswith("/") or ".." in n.split("/"):
+            miembros = t.getmembers()
+            for m in miembros:
+                n = m.name
+                if n.startswith("/") or ".." in n.replace("\\", "/").split("/"):
                     return False, ["El archivo contiene rutas fuera del directorio (%s)." % n[:40]], None
+                # Un enlace podria apuntar a /etc/shadow o a la kubeconfig del servidor.
+                if not (m.isfile() or m.isdir()):
+                    return False, ["El comprimido contiene un enlace o un archivo especial (%s). "
+                                   "Solo se admiten archivos y carpetas." % n[:40]], None
+            nombres = [m.name for m in miembros]
             cand = [n for n in nombres
                     if n.split("/")[-1].lower() == "dockerfile" and n.count("/") <= 1]
             if not cand:
@@ -222,9 +229,14 @@ def _revisar_zip(datos):
     try:
         with zipfile.ZipFile(io.BytesIO(datos)) as z:
             nombres = z.namelist()
-            for n in nombres:
-                if n.startswith("/") or ".." in n.split("/"):
+            for info in z.infolist():
+                n = info.filename
+                if n.startswith("/") or ".." in n.replace("\\", "/").split("/"):
                     return False, ["El archivo contiene rutas fuera del directorio (%s)." % n[:40]], None
+                # Los zip de Unix guardan el tipo de archivo en los 16 bits altos.
+                if stat.S_IFMT(info.external_attr >> 16) not in (0, stat.S_IFREG, stat.S_IFDIR):
+                    return False, ["El comprimido contiene un enlace o un archivo especial (%s). "
+                                   "Solo se admiten archivos y carpetas." % n[:40]], None
             cand = [n for n in nombres
                     if n.split("/")[-1].lower() == "dockerfile" and n.count("/") <= 1]
             if not cand:
