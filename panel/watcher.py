@@ -66,10 +66,20 @@ HISTORIAL_MAX = 30
 
 
 def leer_historial(carpeta):
+    """
+    La carpeta del cliente tambien la escribe paas-cliente, asi que el archivo
+    no es de fiar: no se siguen enlaces, se limita el tamano y solo se
+    conservan entradas con forma de diccionario.
+    """
     try:
-        with open(os.path.join(carpeta, "historial.json"), "r", encoding="utf-8") as fh:
-            h = json.load(fh)
-        return h if isinstance(h, list) else []
+        fd = os.open(os.path.join(carpeta, "historial.json"),
+                     os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        with os.fdopen(fd, "r", encoding="utf-8") as fh:
+            texto = fh.read(512 * 1024 + 1)
+        if len(texto) > 512 * 1024:
+            return []
+        h = json.loads(texto)
+        return [x for x in h if isinstance(x, dict)] if isinstance(h, list) else []
     except Exception:
         return []
 
@@ -80,17 +90,28 @@ def anotar(carpeta, entrada):
     El archivo vive en la carpeta del cliente para que el panel lo lea sin
     acceder a la bitacora general, que mezcla a todos los clientes.
     """
-    h = [x for x in leer_historial(carpeta) if x.get("id") != entrada["id"]]
-    h.insert(0, dict(entrada))
-    ruta = os.path.join(carpeta, "historial.json")
-    tmp = ruta + ".tmp"
+    tmp = None
     try:
-        with open(tmp, "w", encoding="utf-8") as fh:
+        h = [x for x in leer_historial(carpeta) if x.get("id") != entrada["id"]]
+        h.insert(0, dict(entrada))
+        # Nombre temporal aleatorio creado con O_EXCL: no se puede preparar de
+        # antemano un enlace con ese nombre. os.replace sustituye el enlace
+        # final si lo hubiera, nunca escribe a traves de el.
+        fd, tmp = tempfile.mkstemp(prefix=".historial-", suffix=".json", dir=carpeta)
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o664)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(h[:HISTORIAL_MAX], fh, indent=2, ensure_ascii=False)
-        os.chmod(tmp, 0o664)
-        os.replace(tmp, ruta)
+        os.replace(tmp, os.path.join(carpeta, "historial.json"))
+        tmp = None
     except Exception as err:
         registrar("No se pudo guardar el historial de %s: %s" % (carpeta, err))
+    finally:
+        if tmp:
+            try:
+                os.remove(tmp)
+            except Exception:
+                pass
 
 
 def imagen_de(ruta):
@@ -364,57 +385,65 @@ def main():
 
     while True:
         for cliente, conf in CLIENTES.items():
-            ruta = os.path.join(RAIZ, cliente, "values.yaml")
-            if not os.path.exists(ruta):
-                continue
-            h = huella(ruta)
-            if h is None:
-                continue
-
-            # El panel deja esta marca cuando el cliente pulsa "Redesplegar".
-            carpeta = os.path.dirname(ruta)
-            marca = os.path.join(carpeta, "redesplegar")
-            manual = os.path.exists(marca)
-            if manual:
-                try:
-                    os.remove(marca)
-                except Exception as err:
-                    # Sin poder borrarla se redesplegaria en cada vuelta.
-                    registrar("No se pudo retirar la marca de %s: %s" % (cliente, err))
-                    manual = False
-
-            if estado.get(cliente, {}).get("huella") == h and not manual:
-                continue
-
-            primera = cliente not in estado
-            if manual:
-                registrar("REDESPLIEGUE solicitado por %s" % cliente)
-            else:
-                registrar("CAMBIO detectado en %s" % ruta if not primera
-                          else "Primera lectura de %s" % ruta)
-
-            entrada = {
-                "id": datetime.datetime.now().strftime("%Y%m%d%H%M%S%f"),
-                "inicio": iso(),
-                "estado": "en_curso",
-                "origen": ("Redespliegue manual" if manual
-                           else "Primera lectura" if primera else "Cambio de configuracion"),
-                "imagen": imagen_de(ruta),
-            }
-            anotar(carpeta, entrada)
-            t0 = time.time()
-            ok = desplegar(cliente, conf, ruta, entrada)
-            entrada.update(estado="ok" if ok else "error", fin=iso(),
-                           duracion=int(round(time.time() - t0)))
-            anotar(carpeta, entrada)
-
-            estado[cliente] = {
-                "huella": h,
-                "ultimo_intento": ahora(),
-                "resultado": "ok" if ok else "error",
-            }
-            guardar_estado(estado)
+            try:
+                atender(cliente, conf, estado)
+            except Exception as err:
+                registrar("ERROR  %s -> fallo inesperado del servicio: %s" % (cliente, err))
         time.sleep(INTERVALO)
+
+
+def atender(cliente, conf, estado):
+    """Revisa un cliente y lo despliega si cambio o pidio redesplegar."""
+    ruta = os.path.join(RAIZ, cliente, "values.yaml")
+    if not os.path.exists(ruta):
+        return
+    h = huella(ruta)
+    if h is None:
+        return
+
+    # El panel deja esta marca cuando el cliente pulsa "Redesplegar".
+    carpeta = os.path.dirname(ruta)
+    marca = os.path.join(carpeta, "redesplegar")
+    manual = os.path.exists(marca)
+    if manual:
+        try:
+            os.remove(marca)
+        except Exception as err:
+            # Sin poder borrarla se redesplegaria en cada vuelta.
+            registrar("No se pudo retirar la marca de %s: %s" % (cliente, err))
+            manual = False
+
+    if estado.get(cliente, {}).get("huella") == h and not manual:
+        return
+
+    primera = cliente not in estado
+    if manual:
+        registrar("REDESPLIEGUE solicitado por %s" % cliente)
+    else:
+        registrar("CAMBIO detectado en %s" % ruta if not primera
+                  else "Primera lectura de %s" % ruta)
+
+    entrada = {
+        "id": datetime.datetime.now().strftime("%Y%m%d%H%M%S%f"),
+        "inicio": iso(),
+        "estado": "en_curso",
+        "origen": ("Redespliegue manual" if manual
+                   else "Primera lectura" if primera else "Cambio de configuracion"),
+        "imagen": imagen_de(ruta),
+    }
+    anotar(carpeta, entrada)
+    t0 = time.time()
+    ok = desplegar(cliente, conf, ruta, entrada)
+    entrada.update(estado="ok" if ok else "error", fin=iso(),
+                   duracion=int(round(time.time() - t0)))
+    anotar(carpeta, entrada)
+
+    estado[cliente] = {
+        "huella": h,
+        "ultimo_intento": ahora(),
+        "resultado": "ok" if ok else "error",
+    }
+    guardar_estado(estado)
 
 
 if __name__ == "__main__":
