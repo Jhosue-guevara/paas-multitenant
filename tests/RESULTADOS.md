@@ -214,9 +214,13 @@ python3 -m unittest tests.test_seguridad -v
   imagen `paas/` y que `docker buildx du` no muestra caché.
 - **La plantilla de Helm.** `templates/ingress.yaml` calcula el subdominio con la
   misma regla que el panel y el watcher (`lower` y `regexReplaceAll "[^a-z0-9-]"`).
-  Helm no está instalado en el equipo donde se escribieron las pruebas; el
-  sincronizador ejecuta `helm lint` en el servidor antes de aplicar cualquier cambio
-  del chart.
+  Helm no está instalado en el equipo donde se escribieron las pruebas, y eso dejó
+  pasar un error: la primera versión escribía `regexReplaceAll` con tubería, el valor
+  entubado llegaba como último argumento y **todos los subdominios quedaban en
+  `app.paas.local`**. Se detectó en el servidor y se corrigió pasando los argumentos
+  explícitos. `helm lint` no lo habría encontrado, porque la plantilla es válida;
+  para cambios del chart conviene comprobar en el servidor el resultado con
+  `helm template` o `kubectl get ingress -A`.
 - **Permisos reales de Linux.** Las pruebas simulan quién escribe cada archivo, pero
   no cambian de usuario. Que el panel no pueda escribir `dominios.json` lo garantizan
   los permisos `644 paas-admin` y `ProtectSystem=strict` del servicio `paas-panel`.

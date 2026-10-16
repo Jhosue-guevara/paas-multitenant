@@ -1,5 +1,7 @@
-{{- /* Misma regla que el panel y el watcher (registro de dominios): minusculas y solo [a-z0-9-]. */ -}}
-{{- $etiqueta := .Values.appName | lower | regexReplaceAll "[^a-z0-9-]" "" | default "app" -}}
+{{- /* Misma regla que el panel y el watcher (registro de dominios): minusculas y solo [a-z0-9-].
+       regexReplaceAll recibe (patron, texto, reemplazo): no usar tuberia, porque el valor
+       entubado llega como ultimo argumento y el subdominio quedaria siempre "app". */ -}}
+{{- $etiqueta := regexReplaceAll "[^a-z0-9-]" (lower .Values.appName) "" | default "app" -}}
 {{- $sub := printf "%s.%s" $etiqueta .Values.dominio.base -}}
 {{- $propio := .Values.dominio.propio | default "" | lower -}}
 apiVersion: networking.k8s.io/v1
