@@ -542,12 +542,19 @@ SYNTAX_PERMITIDA = re.compile(r"(?:docker\.io/)?docker/dockerfile(?::[0-9][0-9a-
 DIRECTIVA = re.compile(r"#\s*([A-Za-z][A-Za-z0-9]*)\s*=\s*(.*?)\s*", re.S)
 
 
+# Valor de una variable que la plataforma no puede conocer (un ARG sin valor
+# por defecto, un ENV con comillas...). Cualquier referencia que lo use se
+# rechaza: nunca se supone que vale "".
+INDETERMINADO = object()
+
+
 def _expansiones(texto, ambito):
     """
-    Todas las cadenas que puede producir `texto` al expandir variables con
-    `ambito`. Devuelve None si alguna variable no se puede resolver.
-    ${X:-d} da el valor o d; ${X:+a} da a o "" (X puede ser un ARG que
-    BuildKit define por su cuenta, como TARGETARCH).
+    Todas las cadenas que puede producir `texto` al expandir variables.
+    `ambito` asocia cada nombre con el conjunto de sus valores posibles, o con
+    INDETERMINADO. Devuelve None si el resultado depende de algo desconocido.
+    ${X:+a} con X no declarada puede valer a: BuildKit define por su cuenta
+    ARG como TARGETARCH.
     """
     partes = []
     pos = 0
@@ -555,15 +562,17 @@ def _expansiones(texto, ambito):
         partes.append({texto[pos:m.start()]})
         pos = m.end()
         nombre = m.group(1) or m.group(4)
-        valor = ambito.get(nombre)
+        valores = ambito.get(nombre)
+        if valores is INDETERMINADO:
+            return None
         if m.group(2) == ":-":
-            partes.append({valor, m.group(3)} - {None, ""} or {""})
+            partes.append({v if v else m.group(3) for v in valores} if valores else {m.group(3)})
         elif m.group(2) == ":+":
-            partes.append({m.group(3), ""})
-        elif valor is None:
+            partes.append({m.group(3) if v else "" for v in valores} if valores else {m.group(3), ""})
+        elif valores is None:
             return None
         else:
-            partes.append({valor})
+            partes.append(set(valores))
     partes.append({texto[pos:]})
     resultados = {""}
     for opciones in partes:
@@ -625,10 +634,35 @@ def _lineas_logicas(texto):
     return logicas, directivas, errores
 
 
+BANDERA_ESTRICTA = re.compile(r"--[a-z][a-z-]*(?:=[^\"'\\`\s]*)?")
+
+
+def _banderas(tokens):
+    """
+    Separa las banderas iniciales de una instruccion, como hace BuildKit.
+    Toda bandera debe tener forma estricta: si lleva comillas o escapes (que
+    BuildKit quitaria) se rechaza. Devuelve (banderas, resto, errores).
+    """
+    banderas, errores = [], []
+    for k, t in enumerate(tokens):
+        if not t.strip("\"'\\`").startswith("--"):
+            return banderas, tokens[k:], errores
+        if not BANDERA_ESTRICTA.fullmatch(t):
+            errores.append("bandera no admitida: %s" % t[:80])
+            continue
+        nombre, _, valor = t[2:].partition("=")
+        banderas.append((nombre, valor))
+    return banderas, [], errores
+
+
 def referencias_ajenas(texto, namespace):
     """Motivos por los que el Dockerfile no puede construirse para `namespace`."""
     texto = texto.lstrip("\ufeff")
     lineas, directivas, errores = _lineas_logicas(texto)
+    if "<<" in texto:
+        # El cuerpo de un heredoc no son instrucciones para BuildKit y este
+        # lector no lo distingue: no se admiten.
+        errores.append("el Dockerfile usa heredocs (<<), que la plataforma no admite")
 
     def revisar(referencia, ambitos, etapas, donde, es_from):
         if any(c in referencia for c in "\"'\\`"):
@@ -655,6 +689,14 @@ def referencias_ajenas(texto, namespace):
             elif imagen_de_otro_inquilino(ref, namespace):
                 errores.append("%s: '%s' es una imagen de otro cliente" % (donde, ref[:80]))
 
+    def asignar(destino, nombre, valor_texto, ambito):
+        """Guarda los valores posibles de una variable, o INDETERMINADO."""
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", nombre) or any(c in valor_texto for c in "\"'\\`"):
+            destino[nombre] = INDETERMINADO
+            return
+        exp = _expansiones(valor_texto, ambito)
+        destino[nombre] = INDETERMINADO if exp is None else frozenset(exp)
+
     if "syntax" in directivas:
         revisar(directivas["syntax"], [{}], set(), "syntax", True)
 
@@ -665,7 +707,8 @@ def referencias_ajenas(texto, namespace):
         if instruccion == "ONBUILD" and len(partes) > 1:
             partes = partes[1:]
             instruccion = partes[0].upper()
-        resto = partes[1:]
+        banderas, resto, errores_banderas = _banderas(partes[1:])
+        errores.extend("%s: %s" % (instruccion, e) for e in errores_banderas)
         # Dentro de una etapa BuildKit solo ve los ARG y ENV declarados en ella;
         # por prudencia tambien se prueba con los globales.
         ambitos = [globales] if etapa is None else [etapa, dict(globales, **etapa)]
@@ -673,53 +716,44 @@ def referencias_ajenas(texto, namespace):
         if instruccion == "ARG":
             for definicion in resto:
                 nombre, igual, valor = definicion.partition("=")
-                if etapa is None:
-                    exp = _expansiones(valor, globales) if igual else None
-                    globales[nombre] = exp.pop() if exp and len(exp) == 1 else ("" if igual else None)
-                    if globales[nombre] is None:
-                        del globales[nombre]
-                elif igual:
-                    exp = _expansiones(valor, etapa)
-                    etapa[nombre] = exp.pop() if exp and len(exp) == 1 else ""
-                elif nombre in globales:
-                    etapa[nombre] = globales[nombre]
+                if igual:
+                    asignar(globales if etapa is None else etapa, nombre, valor,
+                            globales if etapa is None else etapa)
+                elif etapa is not None and nombre in globales:
+                    etapa[nombre] = globales[nombre]      # ARG global vuelto a declarar
+                else:
+                    (globales if etapa is None else etapa)[nombre] = INDETERMINADO
         elif instruccion == "ENV" and etapa is not None:
             if resto and "=" in resto[0]:
                 for definicion in resto:
                     nombre, _, valor = definicion.partition("=")
-                    etapa[nombre] = valor
+                    asignar(etapa, nombre, valor, etapa)
             elif len(resto) >= 2:
-                etapa[resto[0]] = " ".join(resto[1:])
+                asignar(etapa, resto[0], " ".join(resto[1:]), etapa)
         elif instruccion == "FROM":
-            sin_banderas = [t for t in resto if not t.startswith("--")]
-            if not sin_banderas:
+            if not resto:
                 errores.append("FROM sin imagen")
                 continue
-            revisar(sin_banderas[0], [globales], etapas, "FROM", True)
-            if len(sin_banderas) >= 3 and sin_banderas[1].upper() == "AS":
-                alias = sin_banderas[2].lower()
+            revisar(resto[0], [globales], etapas, "FROM", True)
+            if len(resto) >= 3 and resto[1].upper() == "AS":
+                alias = resto[2].lower()
                 if ALIAS_DE_ETAPA.fullmatch(alias):
                     etapas.add(alias)
                 else:
                     errores.append("FROM: alias de etapa no admitido '%s'" % alias[:40])
             etapa = {}
         elif instruccion in ("COPY", "ADD"):
-            for t in resto:
-                if t.lower().startswith("--from="):
-                    revisar(t.split("=", 1)[1], ambitos, etapas, instruccion + " --from", False)
+            for nombre, valor in banderas:
+                if nombre == "from":
+                    revisar(valor, ambitos, etapas, instruccion + " --from", False)
         elif instruccion == "RUN":
-            for t in resto:
-                if not t.lower().startswith("--mount="):
+            for nombre, valor in banderas:
+                if nombre != "mount":
                     continue
-                especificacion = t.split("=", 1)[1]
-                if any(c in especificacion for c in "\"'\\`"):
-                    errores.append("RUN --mount: '%s' lleva comillas o caracteres de escape"
-                                   % especificacion[:80])
-                    continue
-                for opcion in next(csv.reader([especificacion])):
-                    clave, _, valor = opcion.partition("=")
+                for opcion in next(csv.reader([valor])):
+                    clave, _, v = opcion.partition("=")
                     if clave.strip().lower() == "from":
-                        revisar(valor.strip(), ambitos, etapas, "RUN --mount", False)
+                        revisar(v.strip(), ambitos, etapas, "RUN --mount", False)
     return errores
 
 

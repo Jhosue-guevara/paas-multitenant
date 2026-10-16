@@ -563,6 +563,28 @@ class DockerfileQueUsaImagenesAjenas(WatcherBase):
         self.assertEqual(self._construir_con("FROM 0123456789ab\n"), [])
         self.assertEqual(self._construir_con("FROM sha256:%s\n" % ("a" * 64)), [])
 
+    def test_arg_ambiguo_no_se_toma_como_vacio(self):
+        """X vale paas/... cuando BuildKit define TARGETARCH; no puede tratarse como vacio."""
+        self.assertEqual(self._construir_con(
+            "ARG X=${TARGETARCH:+paas/almacenes-siman/siman:b1}\nFROM ${X:-nginx:alpine}\n"), [])
+
+    def test_bandera_entre_comillas(self):
+        """BuildKit quita las comillas de las banderas: "--from=..." sigue siendo --from."""
+        self.assertEqual(self._construir_con(
+            'FROM nginx:alpine\nCOPY "--from=paas/almacenes-siman/siman:b1" /app /app\n'), [])
+
+    def test_mount_entre_comillas_completo(self):
+        self.assertEqual(self._construir_con(
+            "FROM nginx:alpine\nRUN '--mount=type=bind,from=paas/almacenes-siman/siman:b1,target=/x' cat /x/a\n"), [])
+
+    def test_heredoc_se_rechaza(self):
+        """
+        Politica preventiva: el cuerpo de un heredoc no son instrucciones para
+        BuildKit y el watcher no lo distingue, asi que no se admiten.
+        """
+        self.assertEqual(self._construir_con(
+            "FROM nginx:alpine\nCOPY <<EOF /etc/app.conf\nmodo=produccion\nEOF\n"), [])
+
     def test_dockerfile_habitual_se_acepta(self):
         """Control: construccion en dos etapas con ARG, --platform, cache y syntax oficial."""
         llamadas = self._construir_con(
