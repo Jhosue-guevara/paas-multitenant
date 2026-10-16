@@ -429,6 +429,10 @@ def validar_yaml_crudo(texto, plan):
     for v in d["env"]:
         if not SEGURO_VAR.match(v["name"]):
             errores.append("La variable '%s' tiene un nombre no permitido." % v["name"][:30])
+        if len(v["value"]) > 512:
+            errores.append("El valor de '%s' es demasiado largo (maximo 512 caracteres)." % v["name"][:30])
+    if len(d["env"]) > 12:
+        errores.append("Se admiten como maximo 12 variables de entorno; hay %d." % len(d["env"]))
 
     return (None, errores) if errores else (d, [])
 
@@ -522,7 +526,7 @@ CSS = r"""
 --fuente:"Inter",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
 --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
 --lateral:240px;--r:8px;--r-campo:6px}
-*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
+*{box-sizing:border-box}html{-webkit-text-size-adjust:100%;scrollbar-gutter:stable}
 [hidden]{display:none!important}
 body{margin:0;background:var(--fondo);color:var(--texto);font-family:var(--fuente);
 font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased;font-feature-settings:"cv11","ss01"}
@@ -761,6 +765,84 @@ background:transparent;color:var(--suave);font-family:var(--fuente);font-size:13
 margin-bottom:20px;font-size:13px;color:var(--rojo)}
 .acceso-pie{text-align:center;font-size:12.5px;color:var(--tenue);margin:20px 0 0;line-height:1.5}
 
+/* ---------- marco tipo Render ---------- */
+.marco{min-height:100vh;display:flex;flex-direction:column}
+.barra-top{display:flex;align-items:center;justify-content:space-between;gap:16px;height:52px;
+padding:0 24px;background:var(--blanco);border-bottom:1px solid var(--borde)}
+.barra-top .izq{display:flex;align-items:center;gap:10px;min-width:0;font-size:14px;white-space:nowrap}
+.barra-top .izq a{color:var(--texto)}
+.barra-top .izq a.sello{color:#fff;text-decoration:none}
+.barra-top .izq .sep{color:var(--borde-fuerte)}
+.barra-top .izq .tenue{color:var(--suave);overflow:hidden;text-overflow:ellipsis}
+.barra-top .der{display:flex;align-items:center;gap:14px;flex:none}
+.barra-top .der .ns{font-family:var(--mono);font-size:12px;color:var(--suave)}
+.btn-chico{height:28px;padding:0 10px;font-size:13px}
+.servicio{background:var(--blanco);border-bottom:1px solid var(--borde)}
+.servicio-in{width:100%;max-width:1120px;margin:0 auto;padding:24px 24px 0;display:flex;align-items:flex-start;
+justify-content:space-between;gap:20px;flex-wrap:wrap}
+.servicio-titulo{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.servicio-titulo h1{font-size:22px;line-height:1.3;font-weight:600;letter-spacing:-.02em;margin:0}
+.servicio-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px;font-size:13px;color:var(--suave)}
+.servicio-meta code{font-size:12px}
+.servicio-acciones{display:flex;gap:8px;align-items:center}
+.servicio-acciones form{margin:0}
+.pestanas{width:100%;max-width:1120px;margin:16px auto 0;padding:0 24px;display:flex;gap:4px;
+overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+.pestanas::-webkit-scrollbar{display:none}
+.pestanas a{position:relative;display:block;padding:10px 12px;font-size:14px;color:var(--suave);white-space:nowrap;border-radius:6px 6px 0 0}
+.pestanas a:hover{color:var(--texto);text-decoration:none;background:var(--hover)}
+.pestanas a[aria-current=page]{color:var(--texto);font-weight:500}
+.pestanas a[aria-current=page]::after{content:"";position:absolute;left:8px;right:8px;bottom:0;height:2px;
+background:var(--texto);border-radius:2px}
+.contenido{width:100%;max-width:1120px;margin:0 auto;padding:28px 24px 64px}
+.ajustes{display:grid;grid-template-columns:200px minmax(0,1fr);gap:32px;align-items:start}
+.subnav{position:sticky;top:16px;display:flex;flex-direction:column;gap:2px}
+.subnav a{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:6px;font-size:14px;color:var(--suave)}
+.subnav a svg{width:16px;height:16px}
+.subnav a:hover{background:var(--hover);color:var(--texto);text-decoration:none}
+.subnav a[aria-current=page]{background:var(--hover);color:var(--texto);font-weight:500}
+.seccion.ancha{max-width:none;width:100%}
+.ajustes .seccion{width:100%;max-width:820px;margin:0}
+.encabezado-bloque{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 12px}
+.encabezado-bloque h3{font-size:16px;font-weight:600;margin:0}
+
+/* estado del servicio */
+.punto{width:10px;height:10px;border-radius:50%;flex:none;background:var(--tenue)}
+.punto.activo{background:#45a557;box-shadow:0 0 0 3px rgba(69,165,87,.18)}
+.punto.curso{background:var(--ambar);animation:latido 1.2s ease-in-out infinite}
+.punto.fallo{background:var(--rojo)}
+@keyframes latido{50%{box-shadow:0 0 0 5px rgba(245,166,35,.2)}}
+.insignia{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:9999px;font-size:12px;
+font-weight:500;border:1px solid var(--borde);color:var(--suave);background:var(--fondo);white-space:nowrap}
+.insignia.activo{color:#1a7f37;background:#effaf2;border-color:#c6ecd0}
+.insignia.curso{color:#9a6700;background:#fff8e6;border-color:#f5dfa6}
+.insignia.fallo{color:#c62a2f;background:var(--rojo-fondo);border-color:#fcd0d1}
+
+/* lista de despliegues */
+.lista{background:var(--blanco);border:1px solid var(--borde);border-radius:var(--r)}
+.desp{display:grid;grid-template-columns:120px minmax(0,1fr) auto;gap:16px;align-items:start;
+padding:14px 16px;border-bottom:1px solid var(--borde)}
+.desp:last-child{border-bottom:0}
+.desp-titulo{font-weight:500}
+.desp-meta{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:center;margin-top:4px;font-size:13px;color:var(--suave)}
+.desp-meta code{font-size:12px}
+.desp-motivo{margin-top:6px;font-size:13px;color:#c62a2f}
+.desp time{font-size:13px;color:var(--tenue);white-space:nowrap;font-variant-numeric:tabular-nums}
+.desp details{margin-top:8px}
+.desp summary{cursor:pointer;font-size:13px;color:var(--suave)}
+.desp details pre{margin-top:8px;padding:12px;font-size:12px;background:var(--fondo)}
+.vacio-grande{padding:40px 24px;text-align:center;color:var(--suave)}
+.vacio-grande b{display:block;color:var(--texto);font-weight:500;margin-bottom:4px}
+.cifras{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:16px;margin-bottom:16px}
+
+@media (max-width:900px){
+  .barra-top{padding:0 16px}.barra-top .der .ns{display:none}
+  .servicio-in,.pestanas,.contenido{padding-left:16px;padding-right:16px}
+  .ajustes{grid-template-columns:1fr;gap:16px}
+  .subnav{position:static;flex-direction:row;overflow-x:auto}
+  .subnav a{white-space:nowrap}
+  .desp{grid-template-columns:1fr}
+}
 @media (max-width:900px){
   :root{--lateral:0px}
   .app{flex-direction:column}
@@ -1020,6 +1102,9 @@ ICONOS = {
     "cerrar": '<path d="M6 6l12 12M18 6 6 18"/>',
     "mas": '<path d="M12 5v14M5 12h14"/>',
     "dominios": '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.3 2.4 3.5 5.2 3.5 8.5s-1.2 6.1-3.5 8.5c-2.3-2.4-3.5-5.2-3.5-8.5s1.2-6.1 3.5-8.5z"/>',
+    "redesplegar": '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/>',
+    "externo": '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v4.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10"/>',
+    "general": '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M4.2 6.2l2.1 2.1M17.7 15.7l2.1 2.1M2.5 12h3M18.5 12h3M4.2 17.8l2.1-2.1M17.7 8.3l2.1-2.1"/>',
     "subir": '<path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 16v2.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V16"/>',
 }
 
@@ -1082,27 +1167,23 @@ def pagina_acceso(aviso=""):
 <script>%(js)s</script></body></html>""" % {"css": CSS, "aviso": bloque, "js": JS_COMUN + JS_ACCESO}
 
 
-SECCIONES = [
-    ("Aplicación", [
-        ("", "Resumen", "resumen"),
-        ("despliegue", "Despliegue", "despliegue"),
-        ("imagen", "Imagen", "imagen"),
-    ]),
-    ("Ajustes", [
-        ("dominios", "Dominios", "dominios"),
-        ("variables", "Variables de entorno", "variables"),
-        ("limites", "Red y límites", "limites"),
-    ]),
-    ("Registro", [
-        ("configuracion", "Configuración", "configuracion"),
-    ]),
+PESTANAS = [("", "Resumen"), ("despliegues", "Despliegues"),
+            ("metricas", "Métricas"), ("despliegue", "Ajustes")]
+AJUSTES = [
+    ("despliegue", "General", "general"),
+    ("imagen", "Imagen", "imagen"),
+    ("dominios", "Dominios", "dominios"),
+    ("variables", "Variables de entorno", "variables"),
+    ("limites", "Red y límites", "limites"),
+    ("configuracion", "Archivo YAML", "configuracion"),
 ]
-TITULOS = {"": "Resumen", "despliegue": "Despliegue", "imagen": "Imagen",
-           "dominios": "Dominios", "variables": "Variables de entorno", "limites": "Red y límites",
-           "configuracion": "Configuración"}
+IDS_AJUSTES = [a[0] for a in AJUSTES]
+TITULOS = {"": "Resumen", "despliegues": "Despliegues", "metricas": "Métricas",
+           "despliegue": "General", "imagen": "Imagen", "dominios": "Dominios",
+           "variables": "Variables de entorno", "limites": "Red y límites",
+           "configuracion": "Archivo YAML"}
 GUIAS = {
-    "": "Estado actual de su aplicación en la plataforma.",
-    "despliegue": "Identidad de su aplicación y comportamiento del escalado.",
+    "despliegue": "Nombre de la aplicación, puerto y comportamiento del escalado.",
     "imagen": "Indique una imagen publicada en un registro, o envíe su Dockerfile y la "
               "plataforma construye la imagen por usted.",
     "dominios": "Direcciones en las que responde su aplicación y su certificado de seguridad.",
@@ -1120,14 +1201,75 @@ def subdominio(d):
     return "%s.%s" % (app, DOMINIO_BASE)
 
 
-def _menu(activa):
-    partes = []
-    for grupo, items in SECCIONES:
-        partes.append('<div class="grupo">%s</div>' % grupo)
-        for ruta, rotulo, ico in items:
-            actual = ' aria-current="page"' if ruta == activa else ""
-            partes.append('<a href="/%s"%s>%s<span>%s</span></a>' % (ruta, actual, icono(ico), rotulo))
-    return "".join(partes)
+# ------------------------------------------------------------ historial de despliegues
+# Lo escribe el watcher en la carpeta del cliente (historial.json).
+def leer_historial(perfil):
+    ruta = os.path.join(os.path.dirname(perfil["archivo"]), "historial.json")
+    try:
+        with open(ruta, "r", encoding="utf-8") as fh:
+            h = json.load(fh)
+        return [x for x in h if isinstance(x, dict)][:30] if isinstance(h, list) else []
+    except Exception:
+        return []
+
+
+def redespliegue_pendiente(perfil):
+    return os.path.exists(os.path.join(os.path.dirname(perfil["archivo"]), "redesplegar"))
+
+
+def _fecha(iso):
+    try:
+        return datetime.datetime.fromisoformat(iso).strftime("%d/%m/%Y %H:%M")
+    except Exception:
+        return "—"
+
+
+def _hace(iso):
+    try:
+        s = int((datetime.datetime.now() - datetime.datetime.fromisoformat(iso)).total_seconds())
+    except Exception:
+        return ""
+    if s < 60:
+        return "hace %d s" % max(s, 0)
+    if s < 3600:
+        return "hace %d min" % (s // 60)
+    if s < 86400:
+        return "hace %d h" % (s // 3600)
+    return "hace %d días" % (s // 86400)
+
+
+def estado_de(entrada, es_activo):
+    if entrada.get("estado") == "en_curso":
+        return "curso", "En curso"
+    if entrada.get("estado") == "error":
+        return "fallo", "Falló"
+    return ("activo", "Activo") if es_activo else ("", "Reemplazado")
+
+
+def estado_servicio(historial, pendiente=False):
+    if pendiente:
+        return "curso", "Redespliegue en cola"
+    if not historial:
+        return "", "Sin despliegues"
+    ultimo = historial[0]
+    if ultimo.get("estado") == "en_curso":
+        return "curso", "Desplegando"
+    if ultimo.get("estado") == "error":
+        hubo_ok = any(x.get("estado") == "ok" for x in historial)
+        return "fallo", ("Último despliegue falló" if hubo_ok else "Falló")
+    return "activo", "Activo"
+
+
+def _pestanas(activa):
+    actual = "despliegue" if activa in IDS_AJUSTES else activa
+    return "".join('<a href="/%s"%s>%s</a>' % (r, ' aria-current="page"' if r == actual else "", t)
+                   for r, t in PESTANAS)
+
+
+def _subnav(activa):
+    return "".join('<a href="/%s"%s>%s<span>%s</span></a>'
+                   % (r, ' aria-current="page"' if r == activa else "", icono(i), t)
+                   for r, t, i in AJUSTES)
 
 
 def _boton_guardar(seccion):
@@ -1136,57 +1278,75 @@ def _boton_guardar(seccion):
             '<span class="giro"></span><span class="txt">%s</span></button>' % (seccion, texto, texto))
 
 
-def _cascara(perfil, d, seccion, cuerpo, aviso="", guardar=True):
+def _cascara(perfil, d, seccion, cuerpo, aviso="", guardar=True, refrescar=False):
     e = html.escape
+    historial = leer_historial(perfil)
+    clase, texto = estado_servicio(historial, redespliegue_pendiente(perfil))
+    sub = subdominio(d)
+    url = "%s://%s" % ("https" if d.get("tls") else "http", sub)
     aviso_cliente = ('<div class="errores" id="aviso-cliente" role="alert" hidden><p><b></b></p>'
                      '<span>Corrija los campos marcados antes de guardar.</span></div>') if guardar else ""
+
+    if seccion in IDS_AJUSTES:
+        principal = ('<div class="ajustes"><nav class="subnav" aria-label="Ajustes">%s</nav>'
+                     '<section class="seccion"><h2>%s</h2><p class="guia">%s</p>%s%s%s</section></div>'
+                     % (_subnav(seccion), e(TITULOS[seccion]), e(GUIAS.get(seccion, "")),
+                        aviso, aviso_cliente, cuerpo))
+    else:
+        principal = '<section class="seccion ancha">%s%s</section>' % (aviso, cuerpo)
+
     return """<!DOCTYPE html><html lang="es"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="color-scheme" content="light">
+<meta name="color-scheme" content="light">%(refresco)s
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 <title>%(titulo)s · %(app)s — PaaS Console</title><style>%(css)s</style></head><body>
-<div class="app">
-  <aside class="lateral">
-    <div class="marca">
-      <div class="sello">P</div>
-      <div><div class="logo">PaaS Console</div><div class="sub">Plataforma como servicio</div></div>
+<div class="marco">
+  <header class="barra-top">
+    <nav class="izq" aria-label="Ruta">
+      <a class="sello" href="/" aria-label="Inicio">P</a><span class="sep">/</span>
+      <span class="tenue">%(cliente)s</span><span class="sep">/</span><a href="/">%(app)s</a>
+    </nav>
+    <div class="der">
+      <span class="cambios" id="cambios"><i></i>Cambios sin guardar</span>
+      <span class="ns">%(ns)s</span>
+      <a class="btn btn-linea btn-chico" href="/salir">Cerrar sesión</a>
     </div>
-    <div class="cuenta">
-      <div class="nombre">%(cliente)s</div>
-      <div class="ns">%(ns)s</div>
-    </div>
-    <nav class="menu" aria-label="Secciones">%(menu)s</nav>
-    <div class="pie-lateral"><a href="/salir">%(i_salir)s<span>Cerrar sesión · %(usuario)s</span></a></div>
-  </aside>
-  <div class="principal">
-    <header class="cabecera">
-      <nav class="miga" aria-label="Ruta">
-        <span>%(app)s</span><span class="sep">/</span><b>%(titulo)s</b>
-      </nav>
-      <div class="acciones-cab">
-        <span class="cambios" id="cambios"><i></i>Cambios sin guardar</span>
-        <span class="en-linea"><i></i>En línea</span>
-        %(boton)s
+  </header>
+
+  <section class="servicio">
+    <div class="servicio-in">
+      <div>
+        <div class="servicio-titulo">
+          <span class="punto %(clase)s" aria-hidden="true"></span><h1>%(app)s</h1>
+          <span class="insignia %(clase)s">%(estado)s</span>
+        </div>
+        <div class="servicio-meta">
+          <span>Servicio web</span><span>·</span><code>%(imagen)s</code><span>·</span>
+          <a href="%(url)s" target="_blank" rel="noopener">%(sub)s</a>
+        </div>
       </div>
-    </header>
-    <main class="lienzo">
-      <section class="seccion">
-        <h2>%(titulo)s</h2>
-        <p class="guia">%(guia)s</p>
-        %(aviso)s%(aviso_cliente)s%(cuerpo)s
-      </section>
-    </main>
-  </div>
+      <div class="servicio-acciones">
+        <form method="post" action="/redesplegar">
+          <input type="hidden" name="csrf" value="%(csrf)s">
+          <button class="btn btn-linea" type="submit">%(i_redesplegar)s<span>Redesplegar</span></button>
+        </form>
+        <a class="btn btn-azul" href="%(url)s" target="_blank" rel="noopener"><span>Abrir</span>%(i_externo)s</a>
+      </div>
+    </div>
+    <nav class="pestanas" aria-label="Secciones">%(pestanas)s</nav>
+  </section>
+
+  <main class="contenido">%(principal)s</main>
 </div>
 <script>%(js)s</script></body></html>""" % {
         "css": CSS, "js": JS_COMUN + JS, "titulo": e(TITULOS.get(seccion, "Panel")),
-        "guia": e(GUIAS.get(seccion, "")),
+        "refresco": '\n<meta http-equiv="refresh" content="5">' if refrescar else "",
         "cliente": e(perfil["nombre"]), "ns": e(perfil["namespace"]),
-        "usuario": e(perfil["usuario"]), "app": e(str(d["appName"])),
-        "dominio": e(subdominio(d)), "menu": _menu(seccion),
-        "boton": _boton_guardar(seccion) if guardar else "",
-        "aviso": aviso, "aviso_cliente": aviso_cliente, "cuerpo": cuerpo,
-        "i_salir": icono("salir"),
+        "app": e(str(d["appName"])), "sub": e(sub), "url": e(url),
+        "imagen": e("%s:%s" % (d["repository"], d["tag"])),
+        "clase": clase, "estado": e(texto), "csrf": e(perfil.get("csrf", "")),
+        "pestanas": _pestanas(seccion), "principal": principal,
+        "i_redesplegar": icono("redesplegar", 16), "i_externo": icono("externo", 14),
     }
 
 
@@ -1207,35 +1367,74 @@ def _avisos(errores, guardado):
     return "".join(partes)
 
 
+def _barra(usado, tope, rotulo):
+    pct = max(0, min(int(round(usado * 100.0 / tope)) if tope else 0, 100))
+    clase = "alta" if pct >= 80 else ""
+    return ('<div class="cuota"><div class="fila"><span>%s</span>'
+            '<span>%s de %s &nbsp;·&nbsp; %d %%</span></div>'
+            '<div class="barra" role="progressbar" aria-label="%s" aria-valuenow="%d" '
+            'aria-valuemin="0" aria-valuemax="100"><i class="%s" style="width:%d%%"></i></div></div>'
+            % (rotulo, usado, tope, pct, rotulo, pct, clase, pct))
+
+
+def _cuotas(perfil, d):
+    plan = perfil["plan"]
+    return (_barra(d["maxReplicas"] if d["autoscaling"] else d["replicaCount"],
+                   plan["maxReplicas"], "Réplicas")
+            + _barra(d["rpm"], plan["maxRpm"], "Peticiones por minuto")
+            + _barra(d["conexiones"], plan["maxConexiones"], "Conexiones simultáneas"))
+
+
+def _fila_despliegue(x, es_activo):
+    e = html.escape
+    clase, texto = estado_de(x, es_activo)
+    meta = ['<code>%s</code>' % e(x.get("imagen") or "—")]
+    if x.get("revision"):
+        meta.append("revisión %s" % e(str(x["revision"])))
+    if x.get("estado") != "en_curso" and x.get("duracion") is not None:
+        meta.append("duró %s s" % e(str(x["duracion"])))
+    meta.append(e(_hace(x.get("inicio", ""))))
+    motivo = ('<div class="desp-motivo">%s</div>' % e(x["motivo"])) if x.get("motivo") else ""
+    detalle = ""
+    if x.get("detalle"):
+        detalle = ('<details><summary>Ver detalle</summary><pre>%s</pre></details>'
+                   % e("\n".join(str(l) for l in x["detalle"])))
+    return ('<div class="desp"><div><span class="insignia %s">%s</span></div>'
+            '<div><div class="desp-titulo">%s</div><div class="desp-meta">%s</div>%s%s</div>'
+            '<time>%s</time></div>'
+            % (clase, texto, e(x.get("origen") or "Despliegue"),
+               '<span>·</span>'.join(meta), motivo, detalle, e(_fecha(x.get("inicio", "")))))
+
+
+def _lista_despliegues(historial, limite=None):
+    activo = next((i for i, x in enumerate(historial) if x.get("estado") == "ok"), None)
+    filas = [_fila_despliegue(x, i == activo) for i, x in enumerate(historial[:limite])]
+    return '<div class="lista">%s</div>' % "".join(filas)
+
+
+VACIO_DESPLIEGUES = ('<div class="lista"><div class="vacio-grande"><b>Aún no hay despliegues registrados</b>'
+                     'Cuando guarde un cambio, el servicio de despliegue lo anotará aquí.</div></div>')
+
+
 def vista_resumen(perfil, d, archivo):
     e = html.escape
-    plan = perfil["plan"]
-    try:
-        actualizado = datetime.datetime.fromtimestamp(
-            os.path.getmtime(archivo)).strftime("%d/%m/%Y %H:%M")
-    except Exception:
-        actualizado = "sin datos"
-
+    historial = leer_historial(perfil)
     if d["autoscaling"]:
         rep, nota = "%d – %d" % (d["minReplicas"], d["maxReplicas"]), \
                     "escalado automático al %d %% de CPU" % d["targetCPU"]
     else:
         rep, nota = str(d["replicaCount"]), "réplicas fijas"
-
-    def barra(usado, tope, rotulo):
-        pct = max(0, min(int(round(usado * 100.0 / tope)) if tope else 0, 100))
-        clase = "alta" if pct >= 80 else ""
-        return ('<div class="cuota"><div class="fila"><span>%s</span>'
-                '<span>%s de %s &nbsp;·&nbsp; %d %%</span></div>'
-                '<div class="barra" role="progressbar" aria-label="%s" aria-valuenow="%d" '
-                'aria-valuemin="0" aria-valuemax="100"><i class="%s" style="width:%d%%"></i></div></div>'
-                % (rotulo, usado, tope, pct, rotulo, pct, clase, pct))
-
-    construida = str(d["repository"]).startswith("paas/")
-    linea_imagen = ('<li><span class="hora">%s</span><span>Imagen construida por la '
-                    'plataforma desde su Dockerfile</span></li>' % e(actualizado)) if construida else ""
+    ultimo = historial[0] if historial else None
+    if ultimo:
+        clase, texto = estado_de(ultimo, ultimo.get("estado") == "ok")
+        dato_ultimo = '<span class="insignia %s">%s</span>' % (clase, texto)
+        nota_ultimo = "%s · %s" % (e(ultimo.get("origen") or ""), e(_hace(ultimo.get("inicio", ""))))
+    else:
+        dato_ultimo, nota_ultimo = '<span class="insignia">Sin datos</span>', "todavía no hay despliegues"
 
     return """<div class="estados">
+    <div class="estado-caja"><div class="rotulo">Último despliegue</div>
+      <div>%(dato_ultimo)s</div><div class="nota">%(nota_ultimo)s</div></div>
     <div class="estado-caja"><div class="rotulo">Réplicas</div>
       <div class="dato">%(rep)s</div><div class="nota">%(nota)s</div></div>
     <div class="estado-caja"><div class="rotulo">Imagen</div>
@@ -1243,8 +1442,47 @@ def vista_resumen(perfil, d, archivo):
       <div class="nota">puerto %(puerto)d &nbsp;·&nbsp; <a href="/imagen">Cambiar</a></div></div>
     <div class="estado-caja"><div class="rotulo">Dominio</div>
       <div class="dato chico">%(dominio)s</div><div class="nota">%(tls)s &nbsp;·&nbsp; <a href="/dominios">Gestionar</a></div></div>
-    <div class="estado-caja"><div class="rotulo">Último cambio</div>
-      <div class="dato chico">%(fecha)s</div><div class="nota">%(nvars)d variables de entorno</div></div>
+  </div>
+  <div class="encabezado-bloque"><h3>Despliegues recientes</h3><a href="/despliegues">Ver todos</a></div>
+  %(recientes)s
+  <div class="panel" style="margin-top:16px">
+    <h3>Consumo de su plan</h3>
+    <p class="ayuda">Lo que tiene configurado frente a los topes de su suscripción.</p>
+    %(cuotas)s
+  </div>""" % {
+        "dato_ultimo": dato_ultimo, "nota_ultimo": nota_ultimo,
+        "rep": rep, "nota": nota, "repo": e(str(d["repository"])), "tag": e(str(d["tag"])),
+        "puerto": d["containerPort"], "dominio": e(subdominio(d)),
+        "tls": "con certificado TLS" if d.get("tls") else "sin TLS",
+        "recientes": _lista_despliegues(historial, 3) if historial else VACIO_DESPLIEGUES,
+        "cuotas": _cuotas(perfil, d),
+    }
+
+
+def vista_despliegues(perfil, d):
+    historial = leer_historial(perfil)
+    cuerpo = _lista_despliegues(historial) if historial else VACIO_DESPLIEGUES
+    return ('<div class="encabezado-bloque"><h3>Historial de despliegues</h3>'
+            '<span class="contador">últimos %d</span></div>%s' % (len(historial), cuerpo))
+
+
+def vista_metricas(perfil, d):
+    e = html.escape
+    historial = [x for x in leer_historial(perfil) if x.get("estado") in ("ok", "error")]
+    oks = [x for x in historial if x["estado"] == "ok"]
+    tasa = "%d %%" % round(len(oks) * 100.0 / len(historial)) if historial else "—"
+    duraciones = [x["duracion"] for x in oks if isinstance(x.get("duracion"), int)]
+    media = "%d s" % round(sum(duraciones) / len(duraciones)) if duraciones else "—"
+    grafana = os.environ.get("PAAS_GRAFANA_URL", "")
+    enlace = ('<a class="btn btn-linea" href="%s" target="_blank" rel="noopener">Abrir en Grafana %s</a>'
+              % (e(grafana), icono("externo", 14))) if grafana else ""
+    return """<div class="cifras">
+    <div class="estado-caja"><div class="rotulo">Despliegues registrados</div>
+      <div class="dato">%(total)d</div><div class="nota">últimos 30 como máximo</div></div>
+    <div class="estado-caja"><div class="rotulo">Tasa de éxito</div>
+      <div class="dato">%(tasa)s</div><div class="nota">%(oks)d correctos, %(fallos)d con error</div></div>
+    <div class="estado-caja"><div class="rotulo">Duración media</div>
+      <div class="dato">%(media)s</div><div class="nota">de los despliegues correctos</div></div>
   </div>
   <div class="panel">
     <h3>Consumo de su plan</h3>
@@ -1252,23 +1490,13 @@ def vista_resumen(perfil, d, archivo):
     %(cuotas)s
   </div>
   <div class="panel">
-    <h3>Actividad reciente</h3>
-    <p class="ayuda">Últimos cambios registrados en su espacio.</p>
-    <ul class="actividad">
-      <li><span class="hora">%(fecha)s</span><span>Configuración actualizada desde la consola</span></li>
-      %(construida)s
-      <li><span class="hora">—</span><span>Aplicación desplegada en <code>%(ns)s</code></span></li>
-    </ul>
-  </div>""" % {
-        "rep": rep, "nota": nota, "repo": e(str(d["repository"])), "tag": e(str(d["tag"])),
-        "puerto": d["containerPort"], "dominio": e(subdominio(d)), "fecha": e(actualizado),
-        "nvars": len(d["env"]), "ns": e(perfil["namespace"]), "construida": linea_imagen,
-        "tls": "con certificado TLS" if d.get("tls") else "sin TLS",
-        "cuotas": (barra(d["maxReplicas"] if d["autoscaling"] else d["replicaCount"],
-                         plan["maxReplicas"], "Réplicas")
-                   + barra(d["rpm"], plan["maxRpm"], "Peticiones por minuto")
-                   + barra(d["conexiones"], plan["maxConexiones"], "Conexiones simultáneas")),
-    }
+    <h3>Uso en tiempo real</h3>
+    <p class="ayuda">CPU, memoria, red y disco de su namespace <code>%(ns)s</code> se miden con
+       Prometheus y se muestran en el tablero de Grafana de la plataforma.</p>
+    %(enlace)s
+  </div>""" % {"total": len(historial), "tasa": tasa, "oks": len(oks),
+                "fallos": len(historial) - len(oks), "media": media,
+                "cuotas": _cuotas(perfil, d), "ns": e(perfil["namespace"]), "enlace": enlace}
 
 
 def vista_despliegue(perfil, d, csrf):
@@ -1593,6 +1821,7 @@ class Manejador(BaseHTTPRequestHandler):
         if not perfil:
             cerrar_sesion(token)
             self._enviar(pagina_acceso("Su cuenta ya no esta disponible.")); return
+        perfil["csrf"] = s["csrf"]
 
         seccion = ruta.lstrip("/")
         if seccion not in TITULOS:
@@ -1605,6 +1834,18 @@ class Manejador(BaseHTTPRequestHandler):
         if seccion == "":
             cuerpo = vista_resumen(perfil, d, perfil["archivo"])
             self._enviar(_cascara(perfil, d, "", cuerpo, aviso, guardar=False)); return
+        if seccion == "despliegues":
+            if consulta.get("redespliegue", ["0"])[0] == "1":
+                aviso = ('<div class="exito" role="status">Redespliegue solicitado. '
+                         'Aparecerá en la lista en unos segundos.</div>')
+            historial = leer_historial(perfil)
+            en_curso = redespliegue_pendiente(perfil) or (
+                historial and historial[0].get("estado") == "en_curso")
+            self._enviar(_cascara(perfil, d, seccion, vista_despliegues(perfil, d), aviso,
+                                  guardar=False, refrescar=bool(en_curso))); return
+        if seccion == "metricas":
+            self._enviar(_cascara(perfil, d, seccion, vista_metricas(perfil, d), aviso,
+                                  guardar=False)); return
         if seccion == "despliegue":
             cuerpo = vista_despliegue(perfil, d, s["csrf"])
         elif seccion == "imagen":
@@ -1656,11 +1897,13 @@ class Manejador(BaseHTTPRequestHandler):
 
         if ruta == "/acceder":
             self._acceder(form); return
+        if ruta == "/redesplegar":
+            self._redesplegar(form); return
         if not ruta.startswith("/guardar"):
             self._enviar("<h1>404</h1>", 404); return
 
         seccion = ruta[len("/guardar"):].lstrip("/") or "despliegue"
-        if seccion not in TITULOS or seccion == "":
+        if seccion not in IDS_AJUSTES:
             self._enviar("<h1>404</h1>", 404); return
 
         token, s = self._sesion()
@@ -1672,6 +1915,7 @@ class Manejador(BaseHTTPRequestHandler):
         if not perfil:
             cerrar_sesion(token)
             self._enviar(pagina_acceso("Su cuenta ya no esta disponible.")); return
+        perfil["csrf"] = s["csrf"]
 
         actuales = leer_valores(perfil["archivo"])
         modo = (form.get("modo", ["enlace"])[0] or "enlace").strip()
@@ -1741,6 +1985,28 @@ class Manejador(BaseHTTPRequestHandler):
         print("[%s] %s guardo la seccion '%s'"
               % (self.log_date_time_string(), s["usuario"], seccion), flush=True)
         self._enviar("", 303, redirigir="/%s?ok=1" % seccion)
+
+    def _redesplegar(self, form):
+        """Deja una marca que el watcher recoge para volver a desplegar sin cambios."""
+        token, s = self._sesion()
+        if not s:
+            self._enviar(pagina_acceso("Su sesion expiro. Vuelva a entrar.")); return
+        if not secrets.compare_digest(form.get("csrf", [""])[0], s["csrf"]):
+            self._enviar(pagina_acceso("La peticion no es valida. Vuelva a entrar.")); return
+        perfil = self._perfil(s["usuario"])
+        if not perfil:
+            cerrar_sesion(token)
+            self._enviar(pagina_acceso("Su cuenta ya no esta disponible.")); return
+        marca = os.path.join(os.path.dirname(perfil["archivo"]), "redesplegar")
+        try:
+            with open(marca, "w", encoding="utf-8") as fh:
+                fh.write(datetime.datetime.now().isoformat(timespec="seconds"))
+        except Exception as err:
+            print("[%s] %s no pudo solicitar redespliegue: %s"
+                  % (self.log_date_time_string(), s["usuario"], err), flush=True)
+            self._enviar("", 303, redirigir="/despliegues"); return
+        print("[%s] %s solicito un redespliegue" % (self.log_date_time_string(), s["usuario"]), flush=True)
+        self._enviar("", 303, redirigir="/despliegues?redespliegue=1")
 
     def _acceder(self, form):
         ip = self.client_address[0]

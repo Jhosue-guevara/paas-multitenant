@@ -62,6 +62,55 @@ def registrar(mensaje):
         pass
 
 
+HISTORIAL_MAX = 30
+
+
+def leer_historial(carpeta):
+    try:
+        with open(os.path.join(carpeta, "historial.json"), "r", encoding="utf-8") as fh:
+            h = json.load(fh)
+        return h if isinstance(h, list) else []
+    except Exception:
+        return []
+
+
+def anotar(carpeta, entrada):
+    """
+    Inserta o actualiza (por id) una entrada al inicio del historial del cliente.
+    El archivo vive en la carpeta del cliente para que el panel lo lea sin
+    acceder a la bitacora general, que mezcla a todos los clientes.
+    """
+    h = [x for x in leer_historial(carpeta) if x.get("id") != entrada["id"]]
+    h.insert(0, dict(entrada))
+    ruta = os.path.join(carpeta, "historial.json")
+    tmp = ruta + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(h[:HISTORIAL_MAX], fh, indent=2, ensure_ascii=False)
+        os.chmod(tmp, 0o664)
+        os.replace(tmp, ruta)
+    except Exception as err:
+        registrar("No se pudo guardar el historial de %s: %s" % (carpeta, err))
+
+
+def imagen_de(ruta):
+    """repository:tag tal como esta escrito en el values.yaml."""
+    try:
+        with open(ruta, "r", encoding="utf-8") as fh:
+            texto = fh.read()
+    except Exception:
+        return ""
+    repo = re.search(r'^\s*repository:\s*"?([^"\n#]+)', texto, re.M)
+    tag = re.search(r'^\s*tag:\s*"?([^"\n#]+)', texto, re.M)
+    if not repo:
+        return ""
+    return "%s:%s" % (repo.group(1).strip(), tag.group(1).strip() if tag else "latest")
+
+
+def iso():
+    return datetime.datetime.now().isoformat(timespec="seconds")
+
+
 def huella(ruta):
     """Devuelve el hash del archivo, o None si no existe."""
     try:
@@ -119,8 +168,8 @@ def revalidar(cliente, ruta):
 
     if not re.search(r"^\s*appName:", texto, re.M):
         fallas.append("falta appName")
-    if not re.search(r"^\s*domain:", texto, re.M):
-        fallas.append("falta domain")
+    if not re.search(r"^\s*dominio:", texto, re.M):
+        fallas.append("falta el bloque dominio")
     return fallas
 
 
@@ -159,7 +208,7 @@ def extraer_contexto(origen, destino):
     return destino
 
 
-def construir_imagen(cliente, conf, carpeta):
+def construir_imagen(cliente, conf, carpeta, entrada=None):
     """
     Construye la imagen del cliente y la carga en el cluster.
 
@@ -167,6 +216,14 @@ def construir_imagen(cliente, conf, carpeta):
     se ejecuta docker. Este proceso corre como paas-admin, nunca como
     el usuario del servidor web.
     """
+    entrada = entrada if entrada is not None else {}
+
+    def fallo(motivo, detalle=None):
+        entrada["motivo"] = motivo
+        if detalle:
+            entrada["detalle"] = [linea[:200] for linea in detalle[-12:]]
+        return False
+
     solicitud_ruta = os.path.join(carpeta, "solicitud.json")
     if not os.path.exists(solicitud_ruta):
         return None
@@ -175,7 +232,7 @@ def construir_imagen(cliente, conf, carpeta):
             sol = json.load(fh)
     except Exception as err:
         registrar("ERROR  %s -> solicitud ilegible: %s" % (cliente, err))
-        return False
+        return fallo("La solicitud de construccion esta danada.")
 
     if sol.get("construida"):
         return None                      # ya se atendio
@@ -183,7 +240,7 @@ def construir_imagen(cliente, conf, carpeta):
     origen = os.path.join(carpeta, sol["archivo"])
     if not os.path.exists(origen):
         registrar("ERROR  %s -> falta el archivo %s" % (cliente, sol["archivo"]))
-        return False
+        return fallo("No se encontro el archivo enviado.")
 
     app = re.sub(r"[^a-z0-9._\-]", "", str(sol.get("etiqueta_app", cliente)).lower()) or cliente
     imagen = "paas/%s:%s" % (app, sol["etiqueta"])
@@ -198,7 +255,7 @@ def construir_imagen(cliente, conf, carpeta):
             contexto = extraer_contexto(origen, temporal)
         except Exception as err:
             registrar("RECHAZADO  %s -> %s" % (cliente, err))
-            return False
+            return fallo("El contexto fue rechazado: %s." % err)
 
         cmd = ["docker", "build",
                "--tag", imagen,
@@ -210,13 +267,13 @@ def construir_imagen(cliente, conf, carpeta):
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=TIEMPO_BUILD)
         except subprocess.TimeoutExpired:
             registrar("ERROR  %s -> la construccion excedio %ds" % (cliente, TIEMPO_BUILD))
-            return False
+            return fallo("La construccion excedio el tiempo maximo (%d s)." % TIEMPO_BUILD)
         if r.returncode != 0:
             detalle = (r.stderr or r.stdout).strip().splitlines()
             for linea in detalle[-4:]:
                 registrar("   %s" % linea[:140])
             registrar("ERROR  %s -> docker build fallo" % cliente)
-            return False
+            return fallo("La construccion de la imagen fallo.", detalle)
         registrar("   imagen construida")
 
         # El cluster usa containerd, no el docker del anfitrion:
@@ -226,11 +283,12 @@ def construir_imagen(cliente, conf, carpeta):
             r2 = subprocess.run(cargar, capture_output=True, text=True, timeout=300)
         except subprocess.TimeoutExpired:
             registrar("ERROR  %s -> la carga en el cluster excedio el tiempo" % cliente)
-            return False
+            return fallo("La carga de la imagen en el cluster excedio el tiempo.")
         if r2.returncode != 0:
             registrar("ERROR  %s -> no se pudo cargar la imagen: %s"
                       % (cliente, (r2.stderr or "").strip()[:120]))
-            return False
+            return fallo("No se pudo cargar la imagen en el cluster.",
+                         (r2.stderr or "").strip().splitlines())
         registrar("   imagen cargada en los nodos del cluster")
 
         sol["construida"] = datetime.datetime.now().isoformat(timespec="seconds")
@@ -242,22 +300,27 @@ def construir_imagen(cliente, conf, carpeta):
         shutil.rmtree(temporal, ignore_errors=True)
 
 
-def desplegar(cliente, conf, ruta):
+def desplegar(cliente, conf, ruta, entrada=None):
     ns = conf["namespace"]
     release = conf["release"]
 
+    entrada = entrada if entrada is not None else {}
     fallas = revalidar(cliente, ruta)
     if fallas:
         registrar("RECHAZADO  %s -> %s" % (cliente, "; ".join(fallas)))
+        entrada["motivo"] = "La configuracion no cumple el plan."
+        entrada["detalle"] = fallas
         return False
 
     # Si el cliente envio un Dockerfile, construir la imagen antes de desplegar
     carpeta_build = os.path.join(os.path.dirname(ruta), "build")
     if os.path.isdir(carpeta_build):
-        resultado = construir_imagen(cliente, conf, carpeta_build)
+        resultado = construir_imagen(cliente, conf, carpeta_build, entrada)
         if resultado is False:
             registrar("ABORTADO  %s -> no se desplegara sin imagen" % cliente)
             return False
+        if resultado is True:
+            entrada["origen"] = "Imagen construida desde su Dockerfile"
 
     cmd = [
         "helm", "upgrade", "--install", release, CHART,
@@ -270,17 +333,22 @@ def desplegar(cliente, conf, ruta):
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=240)
     except subprocess.TimeoutExpired:
         registrar("ERROR  %s -> helm excedio el tiempo limite" % cliente)
+        entrada["motivo"] = "El despliegue excedio el tiempo limite."
         return False
 
     if r.returncode == 0:
         for linea in r.stdout.splitlines():
             if linea.startswith(("NAME:", "STATUS:", "REVISION:")):
                 registrar("   %s" % linea.strip())
+            if linea.startswith("REVISION:"):
+                entrada["revision"] = linea.split(":", 1)[1].strip()
         registrar("OK  %s desplegado" % cliente)
         return True
 
     detalle = (r.stderr or r.stdout).strip().splitlines()
     registrar("ERROR  %s -> %s" % (cliente, detalle[-1] if detalle else "fallo desconocido"))
+    entrada["motivo"] = "Helm no pudo aplicar el despliegue."
+    entrada["detalle"] = [linea[:200] for linea in detalle[-12:]]
     return False
 
 
@@ -302,14 +370,44 @@ def main():
             h = huella(ruta)
             if h is None:
                 continue
-            if estado.get(cliente, {}).get("huella") == h:
+
+            # El panel deja esta marca cuando el cliente pulsa "Redesplegar".
+            carpeta = os.path.dirname(ruta)
+            marca = os.path.join(carpeta, "redesplegar")
+            manual = os.path.exists(marca)
+            if manual:
+                try:
+                    os.remove(marca)
+                except Exception as err:
+                    # Sin poder borrarla se redesplegaria en cada vuelta.
+                    registrar("No se pudo retirar la marca de %s: %s" % (cliente, err))
+                    manual = False
+
+            if estado.get(cliente, {}).get("huella") == h and not manual:
                 continue
 
             primera = cliente not in estado
-            registrar("CAMBIO detectado en %s" % ruta if not primera
-                      else "Primera lectura de %s" % ruta)
+            if manual:
+                registrar("REDESPLIEGUE solicitado por %s" % cliente)
+            else:
+                registrar("CAMBIO detectado en %s" % ruta if not primera
+                          else "Primera lectura de %s" % ruta)
 
-            ok = desplegar(cliente, conf, ruta)
+            entrada = {
+                "id": datetime.datetime.now().strftime("%Y%m%d%H%M%S%f"),
+                "inicio": iso(),
+                "estado": "en_curso",
+                "origen": ("Redespliegue manual" if manual
+                           else "Primera lectura" if primera else "Cambio de configuracion"),
+                "imagen": imagen_de(ruta),
+            }
+            anotar(carpeta, entrada)
+            t0 = time.time()
+            ok = desplegar(cliente, conf, ruta, entrada)
+            entrada.update(estado="ok" if ok else "error", fin=iso(),
+                           duracion=int(round(time.time() - t0)))
+            anotar(carpeta, entrada)
+
             estado[cliente] = {
                 "huella": h,
                 "ultimo_intento": ahora(),
