@@ -15,9 +15,7 @@ Se ejecutó el mismo archivo de pruebas contra diez versiones del código
 | `3cd4070` | Variables ambiguas, banderas entre comillas y heredocs se rechazan | 59 | 6 | 4 |
 | `04bb88d` | Continuaciones y asignaciones por línea como BuildKit | 63 | 2 | 4 |
 | `1ed9edc` | Sin espacios Unicode ni caracteres de control en el Dockerfile | 64 | 1 | 4 |
-| actual | Líneas separadas solo por 
-;  solo dentro de 
- | 65 | 0 | 4 |
+| actual | Líneas separadas solo por salto de línea; retorno de carro solo como parte de CRLF | 65 | 0 | 4 |
 
 Cada versión cierra lo que la anterior dejaba abierto: las pruebas que fallan en una
 columna y pasan en la siguiente son exactamente las del arreglo de ese commit.
