@@ -364,6 +364,75 @@ def escribir_valores(ruta, d, cliente):
     return contenido
 
 
+def validar_yaml_crudo(texto, plan):
+    """
+    Comprueba el archivo que el cliente escribio a mano.
+    Reutiliza la misma validacion del formulario: se extraen los valores
+    del texto y se pasan por las mismas reglas, de modo que editar el YAML
+    no permite saltarse los topes del plan.
+    """
+    errores = []
+    if len(texto) > 32768:
+        return None, ["El archivo supera los 32 KB."]
+    if "\t" in texto:
+        errores.append("YAML no admite tabulaciones; use espacios.")
+
+    import tempfile
+    tmp = tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False, encoding="utf-8")
+    try:
+        tmp.write(texto)
+        tmp.close()
+        d = leer_valores(tmp.name)
+    finally:
+        try:
+            os.unlink(tmp.name)
+        except Exception:
+            pass
+
+    if not str(d.get("appName", "")).strip():
+        errores.append("Falta el nombre de la aplicacion (appName).")
+    if not SEGURO.match(str(d["appName"])):
+        errores.append("El nombre de la aplicacion tiene caracteres no permitidos.")
+    if not SEGURO_IMAGEN.match(str(d["repository"])):
+        errores.append("El repositorio de la imagen no es valido.")
+    if not SEGURO.match(str(d["tag"])):
+        errores.append("La etiqueta de la imagen no es valida.")
+
+    propio = str(d.get("dominioPropio", "") or "")
+    if propio:
+        if not SEGURO_DOMINIO.match(propio):
+            errores.append("El dominio propio no tiene un formato valido.")
+        elif propio.endswith("." + DOMINIO_BASE):
+            errores.append("No puede usar un subdominio de la plataforma como dominio propio.")
+
+    for clave, tope, etq in (("maxReplicas", plan["maxReplicas"], "replicas maximas"),
+                             ("minReplicas", plan["maxReplicas"], "replicas minimas"),
+                             ("replicaCount", plan["maxReplicas"], "replicas fijas"),
+                             ("rpm", plan["maxRpm"], "peticiones por minuto"),
+                             ("conexiones", plan["maxConexiones"], "conexiones simultaneas")):
+        v = d.get(clave)
+        if isinstance(v, int) and v > tope:
+            errores.append("%s: %d supera el tope de su plan (%d)." % (etq, v, tope))
+        if isinstance(v, int) and v < 1:
+            errores.append("%s debe ser al menos 1." % etq)
+    if d["minReplicas"] > d["maxReplicas"]:
+        errores.append("El minimo de replicas no puede superar al maximo.")
+    if not (10 <= d["targetCPU"] <= 95):
+        errores.append("El umbral de CPU debe estar entre 10 y 95.")
+    if not (1 <= d["containerPort"] <= 65535):
+        errores.append("El puerto debe estar entre 1 y 65535.")
+    # Comprobar que ninguna variable quede descartada en silencio
+    declaradas = len(re.findall(r"^\s*-\s*name:", texto, re.M))
+    if declaradas > len(d["env"]):
+        errores.append("Hay %d variable(s) de entorno con nombre no valido; use solo letras, "
+                       "numeros y guion bajo, empezando por letra." % (declaradas - len(d["env"])))
+    for v in d["env"]:
+        if not SEGURO_VAR.match(v["name"]):
+            errores.append("La variable '%s' tiene un nombre no permitido." % v["name"][:30])
+
+    return (None, errores) if errores else (d, [])
+
+
 def validar(form, plan, actuales=None):
     """
     Valida los campos que llegaron en el formulario y conserva el resto.
@@ -663,6 +732,12 @@ padding:12px 16px;background:var(--fondo);border:1px solid var(--borde);border-r
 .actividad li:last-child{border-bottom:0;padding-bottom:0}
 .actividad .hora{color:var(--tenue);font-variant-numeric:tabular-nums;flex:none;width:120px;font-size:13px}
 
+.editor{display:block;width:100%;min-height:460px;background:var(--blanco);color:var(--texto);
+border:1px solid var(--borde-fuerte);border-radius:var(--r-campo);padding:16px;font-family:var(--mono);
+font-size:13px;line-height:1.7;resize:vertical;tab-size:2;transition:border-color .12s,box-shadow .12s}
+.editor:hover{border-color:#a3a3a3}
+.editor:focus{outline:none;border-color:var(--texto);box-shadow:0 0 0 3px rgba(0,0,0,.08)}
+.acciones .grupo-botones{display:flex;gap:8px}
 pre{background:var(--blanco);color:var(--texto);border:1px solid var(--borde);border-radius:var(--r);
 padding:20px;overflow-x:auto;margin:0;font-family:var(--mono);font-size:13px;line-height:1.7}
 
@@ -1429,8 +1504,32 @@ def vista_limites(perfil, d, csrf):
               "maxrpm": p["maxRpm"], "maxcon": p["maxConexiones"], "acciones": _acciones("limites")}
 
 
-def vista_configuracion(perfil, d, contenido):
-    return '<pre>%s</pre>' % html.escape(contenido)
+def vista_configuracion(perfil, d, contenido, csrf, editando=False):
+    e = html.escape
+    p = perfil["plan"]
+    if not editando:
+        return ("""<div class="panel">
+  <h3>Archivo de configuración</h3>
+  <p class="ayuda">Así queda registrada su aplicación en la plataforma. Puede editarlo a mano:
+     la plataforma lo valida con las mismas reglas y topes que los formularios.</p>
+  <a class="btn btn-linea" href="/configuracion?editar=1">Editar como texto</a>
+</div><pre>%s</pre>""" % e(contenido))
+
+    return """<form method="post" action="/guardar/configuracion" id="f-configuracion" novalidate>
+<input type="hidden" name="csrf" value="%(csrf)s">
+<div class="panel">
+  <h3>Editar configuración</h3>
+  <p class="ayuda">La plataforma verifica el contenido antes de aplicarlo: si algún valor supera
+     los topes de su plan, el cambio se rechaza. Su plan permite hasta %(maxrep)d réplicas,
+     %(maxrpm)d peticiones por minuto y %(maxcon)d conexiones simultáneas.</p>
+  <textarea name="contenido" class="editor" spellcheck="false" autocapitalize="off"
+            aria-label="Contenido de values.yaml">%(contenido)s</textarea>
+</div>
+<div class="acciones"><span>Use espacios, no tabulaciones.</span>
+  <div class="grupo-botones"><a class="btn btn-linea" href="/configuracion">Cancelar</a>%(guardar)s</div>
+</div>
+</form>""" % {"csrf": e(csrf), "contenido": e(contenido), "guardar": _boton_guardar("configuracion"),
+              "maxrep": p["maxReplicas"], "maxrpm": p["maxRpm"], "maxcon": p["maxConexiones"]}
 
 
 # ============================================================ servidor
@@ -1523,7 +1622,8 @@ class Manejador(BaseHTTPRequestHandler):
                     actual = fh.read()
             except Exception as err:
                 actual = "No se pudo leer la configuracion: %s" % err
-            cuerpo = vista_configuracion(perfil, d, actual)
+            editando = consulta.get("editar", ["0"])[0] == "1"
+            cuerpo = vista_configuracion(perfil, d, actual, s["csrf"], editando)
             self._enviar(_cascara(perfil, d, seccion, cuerpo, aviso, guardar=False)); return
         self._enviar(_cascara(perfil, d, seccion, cuerpo, aviso))
 
@@ -1591,6 +1691,26 @@ class Manejador(BaseHTTPRequestHandler):
             else:
                 cuerpo = vista_limites(perfil, d, s["csrf"])
             self._enviar(_cascara(perfil, d, seccion, cuerpo, aviso))
+
+        if seccion == "configuracion":
+            texto = form.get("contenido", [""])[0]
+            d, errores = validar_yaml_crudo(texto, perfil["plan"])
+            if errores:
+                aviso = _avisos(errores, False)
+                cuerpo = vista_configuracion(perfil, actuales, texto, s["csrf"], editando=True)
+                self._enviar(_cascara(perfil, actuales, seccion, cuerpo, aviso, guardar=False))
+                return
+            try:
+                escribir_valores(perfil["archivo"], d, perfil["nombre"])
+            except Exception as err:
+                aviso = _avisos(["No se pudo guardar: %s" % err], False)
+                cuerpo = vista_configuracion(perfil, actuales, texto, s["csrf"], editando=True)
+                self._enviar(_cascara(perfil, actuales, seccion, cuerpo, aviso, guardar=False))
+                return
+            print("[%s] %s edito su configuracion como texto"
+                  % (self.log_date_time_string(), s["usuario"]), flush=True)
+            self._enviar("", 303, redirigir="/configuracion?ok=1")
+            return
 
         if seccion == "imagen" and modo == "archivo":
             if not archivos:
