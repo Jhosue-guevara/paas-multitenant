@@ -140,6 +140,8 @@ class WatcherBase(unittest.TestCase):
         self.w.DOMINIO_BASE = "paas.local"
         self.w.registrar = lambda mensaje: None
         self.llamadas = []
+        self.ingress_del_cluster = {"items": []}
+        self.al_construir = None
         self.w.subprocess.run = self._ejecutar
 
     def tearDown(self):
@@ -153,12 +155,23 @@ class WatcherBase(unittest.TestCase):
             with open(dockerfile, "rb") as fh:
                 llamada["dockerfile"] = fh.read()
             llamada["archivos"] = sorted(os.listdir(contexto))
+            if self.al_construir:
+                self.al_construir()
+        if cmd[0] == "helm":
+            llamada["values_ruta"] = cmd[cmd.index("--values") + 1]
+            with open(llamada["values_ruta"], encoding="utf-8") as fh:
+                llamada["values"] = fh.read()
         self.llamadas.append(llamada)
+        if cmd[0] == "kubectl":
+            return types.SimpleNamespace(returncode=0, stdout=json.dumps(self.ingress_del_cluster), stderr="")
         salida = "NAME: x\nSTATUS: deployed\nREVISION: 1\n" if cmd[0] == "helm" else ""
         return types.SimpleNamespace(returncode=0, stdout=salida, stderr="")
 
     def helm_llamado(self):
         return any(c["cmd"][0] == "helm" for c in self.llamadas)
+
+    def values_de_helm(self):
+        return [c["values"] for c in self.llamadas if c["cmd"][0] == "helm"]
 
     def docker_llamado(self):
         return [c for c in self.llamadas if c["cmd"][0] == "docker"]
@@ -206,6 +219,77 @@ class ColisionDominiosWatcher(WatcherBase):
         ok, _ = self.desplegar("almacenes-siman", ruta)
         self.assertFalse(self.helm_llamado(), "el cliente cambio el dominio base de la plataforma")
 
+    def test_clave_duplicada_no_engana_al_watcher(self):
+        """
+        En YAML la ultima clave repetida gana. Si el watcher comprobara la primera,
+        validaria 'siman' y Helm desplegaria 'tienda'.
+        """
+        registro_con(self.w.REGISTRO_DOMINIOS, {"tienda.paas.local": "super-selectos"})
+        ruta = self.cliente("almacenes-siman", values(app="siman") + 'appName: "tienda"\n')
+        self.desplegar("almacenes-siman", ruta)
+        for texto in self.values_de_helm():
+            self.assertNotIn("tienda", texto, "Helm recibio un nombre distinto del comprobado")
+
+    def test_clave_anidada_no_engana_al_watcher(self):
+        registro_con(self.w.REGISTRO_DOMINIOS, {"tienda.paas.local": "super-selectos"})
+        texto = values(app="siman").replace('image:\n', 'image:\n  appName: "tienda"\n')
+        ruta = self.cliente("almacenes-siman", texto)
+        self.desplegar("almacenes-siman", ruta)
+        for t in self.values_de_helm():
+            self.assertNotIn("tienda", t)
+
+    def test_tope_del_plan_duplicado_no_engana_al_watcher(self):
+        texto = (values(app="siman", max_rep=2)
+                 + "autoscaling:\n  enabled: true\n  minReplicas: 1\n  maxReplicas: 99\n  targetCPU: 70\n")
+        ruta = self.cliente("almacenes-siman", texto)
+        self.desplegar("almacenes-siman", ruta)
+        for t in self.values_de_helm():
+            self.assertNotIn("99", t, "Helm recibio 99 replicas aunque el plan permite 3")
+
+    def test_cambio_durante_la_construccion_no_llega_a_helm(self):
+        """TOCTOU: el cliente cambia values.yaml mientras se construye su imagen."""
+        registro_con(self.w.REGISTRO_DOMINIOS, {"tienda.paas.local": "super-selectos"})
+        ruta = self.cliente("almacenes-siman", values(app="siman"))
+        build = os.path.join(os.path.dirname(ruta), "build")
+        os.makedirs(build)
+        with open(os.path.join(build, "Dockerfile"), "wb") as fh:
+            fh.write(DOCKERFILE)
+        with open(os.path.join(build, "solicitud.json"), "w", encoding="utf-8") as fh:
+            json.dump({"archivo": "Dockerfile", "etiqueta": "b1", "etiqueta_app": "siman"}, fh)
+
+        def cambiar_values():
+            with open(ruta, "w", encoding="utf-8") as fh:
+                fh.write(values(app="tienda"))
+        self.al_construir = cambiar_values
+        self.desplegar("almacenes-siman", ruta)
+        helm = [c for c in self.llamadas if c["cmd"][0] == "helm"]
+        self.assertTrue(helm, "el despliegue legitimo deberia haber llegado a Helm")
+        self.assertNotEqual(os.path.abspath(helm[0]["values_ruta"]), os.path.abspath(ruta),
+                            "Helm lee el archivo del cliente despues de la comprobacion")
+        self.assertNotIn("tienda", helm[0]["values"])
+
+    def test_el_registro_se_siembra_desde_el_cluster(self):
+        """Al arrancar, el nombre que diga el archivo del cliente no debe reclamar un dominio ajeno."""
+        self.cliente("almacenes-siman", values(app="tienda"))
+        self.ingress_del_cluster = {"items": [
+            {"metadata": {"namespace": "super-selectos"}, "spec": {"rules": [{"host": "tienda.paas.local"}]}},
+            {"metadata": {"namespace": "almacenes-siman"}, "spec": {"rules": [{"host": "siman.paas.local"}]}},
+        ]}
+        self.w.sembrar_dominios()
+        with open(self.w.REGISTRO_DOMINIOS, encoding="utf-8") as fh:
+            hosts = json.load(fh)["hosts"]
+        self.assertEqual(hosts.get("tienda.paas.local", {}).get("inquilino"), "super-selectos")
+        self.assertEqual(hosts.get("siman.paas.local", {}).get("inquilino"), "almacenes-siman")
+
+    def test_el_formato_del_panel_se_acepta(self):
+        """Control: un values.yaml escrito por el panel (comentarios y variables) se despliega."""
+        texto = ("# ====\n#  Generado desde el panel\n# ====\n\n"
+                 + values(app="siman").replace("env: []", 'env:\n  - name: "API_URL"\n    value: "https://x.sv"'))
+        ruta = self.cliente("almacenes-siman", texto)
+        ok, entrada = self.desplegar("almacenes-siman", ruta)
+        self.assertTrue(ok, entrada)
+        self.assertIn("API_URL", self.values_de_helm()[0])
+
     def test_el_dueno_puede_redesplegar_y_queda_registrado(self):
         registro_con(self.w.REGISTRO_DOMINIOS, {"tienda.paas.local": "super-selectos"})
         ruta = self.cliente("super-selectos", values(app="tienda", propio="tienda.ejemplo.com"))
@@ -223,6 +307,28 @@ class ColisionDominiosWatcher(WatcherBase):
             hosts = json.load(fh)["hosts"]
         self.assertNotIn("tienda.paas.local", hosts)
         self.assertEqual(hosts["tienda2.paas.local"]["inquilino"], "super-selectos")
+
+
+class FormatoDelPanel(WatcherBase):
+    """Control: el analizador estricto del watcher acepta lo que escribe el panel de verdad."""
+
+    def test_values_escrito_por_el_panel_se_despliega(self):
+        p = cargar("panel")
+        for env in ([], [{"name": "API_URL", "value": 'https://x.sv/?a=1&b="2"'},
+                         {"name": "MODO", "value": "ñandú: sí"}]):
+            d = p.valores_por_defecto()
+            d.update(appName="siman", env=env, dominioPropio="siman.ejemplo.com", tls=True,
+                     maxReplicas=3, rpm=300, conexiones=10)
+            ruta = os.path.join(self.w.RAIZ, "almacenes-siman", "values.yaml")
+            os.makedirs(os.path.dirname(ruta), exist_ok=True)
+            p.escribir_valores(ruta, d, "Almacenes Siman")
+            self.llamadas.clear()
+            ok, entrada = self.desplegar("almacenes-siman", ruta)
+            self.assertTrue(ok, entrada)
+            values_helm = self.values_de_helm()[0]
+            for v in env:
+                self.assertIn(json.dumps(v["value"]), values_helm)
+            self.assertIn('propio: "siman.ejemplo.com"', values_helm)
 
 
 class ColisionDominiosPanel(unittest.TestCase):

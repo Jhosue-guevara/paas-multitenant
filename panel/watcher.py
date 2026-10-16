@@ -37,6 +37,12 @@ DOMINIO_BASE = os.environ.get("PAAS_DOMINIO_BASE", "paas.local")
 REGISTRO_DOMINIOS = os.environ.get("PAAS_DOMINIOS", "/opt/paas/dominios.json")
 CONSTRUCCIONES = os.environ.get("PAAS_CONSTRUCCIONES", "/opt/paas/construcciones.json")
 SEGURO_DOMINIO = re.compile(r"^[a-z0-9]([a-z0-9.\-]{0,61}[a-z0-9])?$")
+# Las mismas reglas que el panel (panel.py)
+SEGURO_NOMBRE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._\-]{0,62}$")
+SEGURO_IMAGEN = re.compile(r"^[a-z0-9]([a-z0-9._/\-]{0,126})$")
+SEGURO_VAR = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
+EMISOR_TLS = os.environ.get("PAAS_EMISOR_TLS", "letsencrypt-prod")
+KUBECTL = os.environ.get("PAAS_KUBECTL", "kubectl")
 
 # Que cliente corresponde a que namespace y que release de Helm
 CLIENTES = {
@@ -144,21 +150,14 @@ def etiqueta_dns(app):
     return re.sub(r"[^a-z0-9\-]", "", str(app).lower()) or "app"
 
 
-def dominios_del_values(texto):
-    """
-    Devuelve (hosts, errores) a partir del values.yaml del cliente.
-    Los hosts se calculan igual que en templates/ingress.yaml.
-    """
-    def valor(clave):
-        m = re.search(r'^\s*%s:\s*"?([^"\n#]*)"?' % re.escape(clave), texto, re.M)
-        return m.group(1).strip() if m else ""
-
+def dominios_de(d):
+    """Devuelve (hosts, errores). Los hosts se calculan igual que en templates/ingress.yaml."""
     errores = []
-    base = valor("base")
+    base = d["dominio"]["base"]
     if base != DOMINIO_BASE:
         errores.append("el dominio base debe ser %s, no '%s'" % (DOMINIO_BASE, base[:60]))
-    hosts = ["%s.%s" % (etiqueta_dns(valor("appName")), DOMINIO_BASE)]
-    propio = valor("propio").lower()
+    hosts = ["%s.%s" % (etiqueta_dns(d["appName"]), DOMINIO_BASE)]
+    propio = d["dominio"]["propio"].lower()
     if propio:
         if not SEGURO_DOMINIO.match(propio):
             errores.append("el dominio propio '%s' no es valido" % propio[:60])
@@ -271,41 +270,181 @@ def guardar_estado(d):
         registrar("No se pudo guardar el estado: %s" % err)
 
 
-def revalidar(cliente, ruta):
-    """
-    Segunda barrera. Aunque el panel ya valido, aqui se comprueba otra vez
-    contra el plan contratado. Si alguien edita el archivo por otra via,
-    el despliegue se rechaza.
-    """
-    import re
+# El panel escribe siempre el values.yaml con esta estructura exacta. El
+# watcher no lo interpreta como YAML general: acepta solo esta forma y luego
+# genera el archivo que recibe Helm. Asi no hay dos lecturas distintas del
+# mismo archivo (claves repetidas, anidadas, anclas, flujos...): lo que se
+# comprueba es exactamente lo que se despliega.
+ESQUEMA_VALUES = [
+    ("appName", "texto"),
+    ("image", [("repository", "texto"), ("tag", "texto"), ("pullPolicy", "politica")]),
+    ("replicaCount", "entero"),
+    ("autoscaling", [("enabled", "booleano"), ("minReplicas", "entero"),
+                     ("maxReplicas", "entero"), ("targetCPU", "entero")]),
+    ("env", "env"),
+    ("containerPort", "entero"),
+    ("dominio", [("base", "texto"), ("propio", "texto"), ("tls", "booleano"), ("emisor", "texto")]),
+    ("rateLimit", [("enabled", "booleano"), ("peticionesPorMinuto", "entero"),
+                   ("conexionesSimultaneas", "entero")]),
+]
+
+
+def _escalar(tipo, crudo):
+    if tipo == "texto":
+        if not (len(crudo) >= 2 and crudo[0] == '"' and crudo[-1] == '"'):
+            raise ValueError("se esperaba un texto entre comillas")
+        valor = json.loads(crudo)
+        if not isinstance(valor, str):
+            raise ValueError("se esperaba un texto")
+        return valor
+    if tipo == "entero":
+        if not re.fullmatch(r"[0-9]{1,6}", crudo):
+            raise ValueError("se esperaba un numero entero")
+        return int(crudo)
+    if tipo == "booleano":
+        if crudo not in ("true", "false"):
+            raise ValueError("se esperaba true o false")
+        return crudo == "true"
+    if tipo == "politica":
+        if crudo not in ("IfNotPresent", "Always", "Never"):
+            raise ValueError("politica de descarga no valida")
+        return crudo
+    raise ValueError("tipo desconocido")
+
+
+def interpretar_values(texto):
+    """Devuelve (valores, errores). Solo acepta el formato que escribe el panel."""
+    if "\t" in texto:
+        return None, ["el archivo contiene tabulaciones"]
+    utiles = [(n, linea.rstrip("\r")) for n, linea in enumerate(texto.split("\n"), 1)
+              if linea.strip() and not linea.startswith("#")]
+    esquema = dict(ESQUEMA_VALUES)
+    d, i = {}, 0
+    while i < len(utiles):
+        n, linea = utiles[i]
+        m = re.fullmatch(r"([A-Za-z][A-Za-z0-9]*):(?: (.+))?", linea)
+        if not m:
+            return None, ["linea %d: formato no reconocido" % n]
+        clave, resto = m.group(1), m.group(2)
+        if clave not in esquema:
+            return None, ["linea %d: clave no permitida '%s'" % (n, clave[:40])]
+        if clave in d:
+            return None, ["linea %d: la clave '%s' esta repetida" % (n, clave)]
+        tipo = esquema[clave]
+        i += 1
+        try:
+            if isinstance(tipo, list):
+                if resto is not None:
+                    raise ValueError("se esperaba un bloque")
+                hijos, sub = dict(tipo), {}
+                while i < len(utiles):
+                    m2 = re.fullmatch(r"  ([A-Za-z][A-Za-z0-9]*): (.+)", utiles[i][1])
+                    if not m2:
+                        break
+                    if m2.group(1) not in hijos or m2.group(1) in sub:
+                        raise ValueError("linea %d: '%s' no permitida o repetida"
+                                         % (utiles[i][0], m2.group(1)[:40]))
+                    sub[m2.group(1)] = _escalar(hijos[m2.group(1)], m2.group(2))
+                    i += 1
+                faltan = [c for c, _ in tipo if c not in sub]
+                if faltan:
+                    raise ValueError("faltan %s" % ", ".join(faltan))
+                d[clave] = sub
+            elif tipo == "env":
+                lista = []
+                if resto == "[]":
+                    pass
+                elif resto is None:
+                    while i < len(utiles):
+                        m3 = re.fullmatch(r"  - name: (.+)", utiles[i][1])
+                        if not m3:
+                            break
+                        m4 = re.fullmatch(r"    value: (.+)", utiles[i + 1][1]) if i + 1 < len(utiles) else None
+                        if not m4:
+                            raise ValueError("linea %d: falta el valor de la variable" % utiles[i][0])
+                        lista.append({"name": _escalar("texto", m3.group(1)),
+                                      "value": _escalar("texto", m4.group(1))})
+                        i += 2
+                    if not lista:
+                        raise ValueError("lista vacia; use env: []")
+                else:
+                    raise ValueError("se esperaba una lista")
+                d[clave] = lista
+            else:
+                if resto is None:
+                    raise ValueError("falta el valor")
+                d[clave] = _escalar(tipo, resto)
+        except ValueError as err:
+            return None, ["%s: %s" % (clave, err)]
+    faltan = [c for c, _ in ESQUEMA_VALUES if c not in d]
+    if faltan:
+        return None, ["faltan las claves: %s" % ", ".join(faltan)]
+    return d, []
+
+
+def validar_contra_plan(cliente, d):
+    """Segunda barrera: los topes del plan y las reglas de contenido, sobre lo ya interpretado."""
     plan = PLANES.get(cliente, {"maxReplicas": 2, "maxRpm": 100, "maxConexiones": 5})
-    try:
-        with open(ruta, "r", encoding="utf-8") as fh:
-            texto = fh.read()
-    except Exception as err:
-        return ["No se pudo leer el archivo: %s" % err]
+    a, r, fallas = d["autoscaling"], d["rateLimit"], []
 
-    fallas = []
+    def rango(valor, minimo, maximo, etiqueta):
+        if not minimo <= valor <= maximo:
+            fallas.append("%s: %d fuera de rango (%d a %d)" % (etiqueta, valor, minimo, maximo))
 
-    def entero(clave):
-        m = re.search(r"^\s*%s:\s*(\d+)" % re.escape(clave), texto, re.M)
-        return int(m.group(1)) if m else None
-
-    for clave, tope, etiqueta in (
-        ("maxReplicas", plan["maxReplicas"], "replicas maximas"),
-        ("replicaCount", plan["maxReplicas"], "replicas fijas"),
-        ("peticionesPorMinuto", plan["maxRpm"], "peticiones por minuto"),
-        ("conexionesSimultaneas", plan["maxConexiones"], "conexiones simultaneas"),
-    ):
-        v = entero(clave)
-        if v is not None and v > tope:
-            fallas.append("%s: %d supera el tope del plan (%d)" % (etiqueta, v, tope))
-
-    if not re.search(r"^\s*appName:", texto, re.M):
-        fallas.append("falta appName")
-    if not re.search(r"^\s*dominio:", texto, re.M):
-        fallas.append("falta el bloque dominio")
+    rango(d["replicaCount"], 1, plan["maxReplicas"], "replicas fijas")
+    rango(a["minReplicas"], 1, plan["maxReplicas"], "replicas minimas")
+    rango(a["maxReplicas"], 1, plan["maxReplicas"], "replicas maximas")
+    if a["minReplicas"] > a["maxReplicas"]:
+        fallas.append("el minimo de replicas supera al maximo")
+    rango(a["targetCPU"], 10, 95, "umbral de CPU")
+    rango(d["containerPort"], 1, 65535, "puerto")
+    rango(r["peticionesPorMinuto"], 1, plan["maxRpm"], "peticiones por minuto")
+    rango(r["conexionesSimultaneas"], 1, plan["maxConexiones"], "conexiones simultaneas")
+    if not SEGURO_NOMBRE.match(d["appName"]):
+        fallas.append("nombre de aplicacion no valido")
+    if not SEGURO_IMAGEN.match(d["image"]["repository"]) or not SEGURO_NOMBRE.match(d["image"]["tag"]):
+        fallas.append("imagen no valida")
+    if len(d["env"]) > 12:
+        fallas.append("mas de 12 variables de entorno")
+    for v in d["env"]:
+        if not SEGURO_VAR.match(v["name"]) or len(v["value"]) > 512:
+            fallas.append("variable de entorno no valida: %s" % v["name"][:30])
     return fallas
+
+
+def generar_values(d):
+    """El values.yaml que recibe Helm, escrito por el watcher a partir de lo comprobado."""
+    j = json.dumps
+    a, r, dom = d["autoscaling"], d["rateLimit"], d["dominio"]
+    L = ["# Generado por el servicio de despliegue a partir del values.yaml del cliente.",
+         "appName: %s" % j(d["appName"]),
+         "image:",
+         "  repository: %s" % j(d["image"]["repository"]),
+         "  tag: %s" % j(d["image"]["tag"]),
+         "  pullPolicy: %s" % d["image"]["pullPolicy"],
+         "replicaCount: %d" % d["replicaCount"],
+         "autoscaling:",
+         "  enabled: %s" % ("true" if a["enabled"] else "false"),
+         "  minReplicas: %d" % a["minReplicas"],
+         "  maxReplicas: %d" % a["maxReplicas"],
+         "  targetCPU: %d" % a["targetCPU"]]
+    if d["env"]:
+        L.append("env:")
+        for v in d["env"]:
+            L += ["  - name: %s" % j(v["name"]), "    value: %s" % j(v["value"])]
+    else:
+        L.append("env: []")
+    L += ["containerPort: %d" % d["containerPort"],
+          "dominio:",
+          "  base: %s" % j(DOMINIO_BASE),
+          "  propio: %s" % j(dom["propio"].lower()),
+          "  tls: %s" % ("true" if dom["tls"] else "false"),
+          "  emisor: %s" % j(EMISOR_TLS),
+          "rateLimit:",
+          "  enabled: true",
+          "  peticionesPorMinuto: %d" % r["peticionesPorMinuto"],
+          "  conexionesSimultaneas: %d" % r["conexionesSimultaneas"], ""]
+    return "\n".join(L)
 
 
 def extraer_contexto(origen, destino):
@@ -486,28 +625,33 @@ def desplegar(cliente, conf, ruta, entrada=None):
     release = conf["release"]
 
     entrada = entrada if entrada is not None else {}
-    fallas = revalidar(cliente, ruta)
-    if fallas:
-        registrar("RECHAZADO  %s -> %s" % (cliente, "; ".join(fallas)))
-        entrada["motivo"] = "La configuracion no cumple el plan."
-        entrada["detalle"] = fallas
-        return False
 
-    # Dominios: el panel ya aviso, pero puede ser evadido. Aqui se decide.
-    try:
-        texto = leer_regular(ruta, 64 * 1024).decode("utf-8", "replace")
-    except ValueError as err:
-        registrar("RECHAZADO  %s -> %s" % (cliente, err))
-        entrada["motivo"] = "No se pudo leer la configuracion."
-        return False
-    hosts, errores = dominios_del_values(texto)
-    ajenos = dominios_ajenos(hosts, ns)
-    if errores or ajenos:
-        detalle = errores + ["%s ya esta asignado a otro cliente" % h for h in ajenos]
+    def rechazar(motivo, detalle):
         registrar("RECHAZADO  %s -> %s" % (cliente, "; ".join(detalle)))
-        entrada["motivo"] = "Un dominio de la configuracion no esta disponible."
+        entrada["motivo"] = motivo
         entrada["detalle"] = detalle
         return False
+
+    # Una sola lectura del archivo del cliente. Todo lo que sigue (plan,
+    # dominios y el values que recibe Helm) sale de estos mismos bytes.
+    try:
+        texto = leer_regular(ruta, 64 * 1024).decode("utf-8")
+    except ValueError as err:
+        return rechazar("No se pudo leer la configuracion.", [str(err)])
+    d, errores = interpretar_values(texto)
+    if errores:
+        return rechazar("La configuracion no tiene el formato de la plataforma.", errores)
+    entrada["imagen"] = "%s:%s" % (d["image"]["repository"], d["image"]["tag"])
+    fallas = validar_contra_plan(cliente, d)
+    if fallas:
+        return rechazar("La configuracion no cumple el plan.", fallas)
+
+    # Dominios: el panel ya aviso, pero puede ser evadido. Aqui se decide.
+    hosts, errores = dominios_de(d)
+    ajenos = dominios_ajenos(hosts, ns)
+    if errores or ajenos:
+        return rechazar("Un dominio de la configuracion no esta disponible.",
+                        errores + ["%s ya esta asignado a otro cliente" % h for h in ajenos])
 
     # Si el cliente envio un Dockerfile, construir la imagen antes de desplegar
     carpeta_build = os.path.join(os.path.dirname(ruta), "build")
@@ -519,19 +663,31 @@ def desplegar(cliente, conf, ruta, entrada=None):
         if resultado is True:
             entrada["origen"] = "Imagen construida desde su Dockerfile"
 
-    cmd = [
-        "helm", "upgrade", "--install", release, CHART,
-        "--namespace", ns,
-        "--values", ruta,
-        "--atomic", "--timeout", "3m",
-    ]
-    registrar("DESPLEGANDO  %s  (release %s en %s)" % (cliente, release, ns))
+    # Helm recibe el archivo generado por el watcher, en su propio /tmp
+    # (PrivateTmp), nunca la ruta del cliente: lo que se comprobo es lo que
+    # se despliega aunque el cliente cambie su archivo mientras tanto.
+    fd, values_helm = tempfile.mkstemp(prefix="paas-values-", suffix=".yaml")
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=240)
-    except subprocess.TimeoutExpired:
-        registrar("ERROR  %s -> helm excedio el tiempo limite" % cliente)
-        entrada["motivo"] = "El despliegue excedio el tiempo limite."
-        return False
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(generar_values(d))
+        cmd = [
+            "helm", "upgrade", "--install", release, CHART,
+            "--namespace", ns,
+            "--values", values_helm,
+            "--atomic", "--timeout", "3m",
+        ]
+        registrar("DESPLEGANDO  %s  (release %s en %s)" % (cliente, release, ns))
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=240)
+        except subprocess.TimeoutExpired:
+            registrar("ERROR  %s -> helm excedio el tiempo limite" % cliente)
+            entrada["motivo"] = "El despliegue excedio el tiempo limite."
+            return False
+    finally:
+        try:
+            os.remove(values_helm)
+        except Exception:
+            pass
 
     if r.returncode == 0:
         for linea in r.stdout.splitlines():
@@ -572,18 +728,40 @@ def main():
 
 def sembrar_dominios():
     """
-    Registra los dominios de los clientes ya desplegados, sin quitar ninguno a
-    otro inquilino: si dos chocaban antes de existir el registro, el segundo
-    queda rechazado en su proximo despliegue.
+    Llena el registro con los hosts que ya estan desplegados en el cluster,
+    no con lo que dicen los archivos de los clientes (que ellos pueden editar).
+    Si dos inquilinos ya comparten un host, no se asigna a ninguno: el primero
+    que vuelva a desplegar se lo queda.
     """
-    for cliente, conf in CLIENTES.items():
-        try:
-            texto = leer_regular(os.path.join(RAIZ, cliente, "values.yaml"), 64 * 1024).decode("utf-8", "replace")
-        except ValueError:
+    try:
+        r = subprocess.run([KUBECTL, "get", "ingress", "--all-namespaces", "-o", "json"],
+                           capture_output=True, text=True, timeout=60)
+        datos = json.loads(r.stdout) if r.returncode == 0 else None
+    except Exception as err:
+        registrar("No se pudo consultar los Ingress del cluster: %s" % err)
+        return
+    if not isinstance(datos, dict):
+        registrar("No se pudo consultar los Ingress del cluster: %s" % (r.stderr or "")[:120])
+        return
+    inquilinos = {conf["namespace"] for conf in CLIENTES.values()}
+    por_host = {}
+    for item in datos.get("items") or []:
+        ns = ((item or {}).get("metadata") or {}).get("namespace")
+        if ns not in inquilinos:
             continue
-        hosts, errores = dominios_del_values(texto)
-        if not errores:
-            reservar_dominios(hosts, conf["namespace"], liberar=False)
+        for regla in ((item.get("spec") or {}).get("rules") or []):
+            host = str((regla or {}).get("host") or "").lower()
+            if host:
+                por_host.setdefault(host, set()).add(ns)
+    por_ns = {}
+    for host, nss in por_host.items():
+        if len(nss) > 1:
+            registrar("AVISO  %s esta desplegado por varios inquilinos (%s); queda sin asignar"
+                      % (host, ", ".join(sorted(nss))))
+            continue
+        por_ns.setdefault(nss.pop(), []).append(host)
+    for ns, hosts in por_ns.items():
+        reservar_dominios(hosts, ns, liberar=False)
 
 
 def atender(cliente, conf, estado):
