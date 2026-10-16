@@ -1,3 +1,4 @@
+{{- $sub := printf "%s.%s" .Values.appName .Values.dominio.base -}}
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -11,10 +12,23 @@ metadata:
     nginx.ingress.kubernetes.io/limit-connections: "{{ .Values.rateLimit.conexionesSimultaneas }}"
     nginx.ingress.kubernetes.io/limit-req-status-code: "429"
     {{- end }}
+    {{- if .Values.dominio.tls }}
+    cert-manager.io/cluster-issuer: {{ .Values.dominio.emisor | quote }}
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    {{- end }}
 spec:
   ingressClassName: nginx
+  {{- if .Values.dominio.tls }}
+  tls:
+    - hosts:
+        - {{ $sub | quote }}
+        {{- if .Values.dominio.propio }}
+        - {{ .Values.dominio.propio | quote }}
+        {{- end }}
+      secretName: {{ .Values.appName }}-tls
+  {{- end }}
   rules:
-    - host: {{ .Values.domain | quote }}
+    - host: {{ $sub | quote }}
       http:
         paths:
           - path: /
@@ -24,3 +38,15 @@ spec:
                 name: {{ .Values.appName }}
                 port:
                   number: 80
+    {{- if .Values.dominio.propio }}
+    - host: {{ .Values.dominio.propio | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ .Values.appName }}
+                port:
+                  number: 80
+    {{- end }}

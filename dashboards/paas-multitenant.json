@@ -236,7 +236,7 @@
       "id": 5,
       "type": "stat",
       "title": "Disco contratado",
-      "description": "Uso real de los volúmenes persistentes",
+      "description": "Suma del almacenamiento reservado por los inquilinos",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -463,7 +463,7 @@
       "id": 8,
       "type": "timeseries",
       "title": "Disco contratado por inquilino",
-      "description": "kubelet_volume_stats_used_bytes por namespace",
+      "description": "minikube usa hostPath para los volumenes y el kubelet no publica kubelet_volume_stats_*; se muestra el disco reservado por cada PVC",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -548,7 +548,7 @@
       "id": 9,
       "type": "timeseries",
       "title": "Escritura en disco por inquilino",
-      "description": "Porcentaje usado de cada volumen contratado",
+      "description": "Tasa de escritura real medida por cAdvisor",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -959,7 +959,7 @@
       "id": 15,
       "type": "timeseries",
       "title": "Trafico de red por nodo (node-exporter)",
-      "description": "cAdvisor ya no publica red por inquilino en Kubernetes 1.33+",
+      "description": "Kubernetes 1.33 retiro container_network_* de cAdvisor; la red se mide a nivel de nodo",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"

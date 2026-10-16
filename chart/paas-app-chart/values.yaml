@@ -1,6 +1,6 @@
 # ============================================================
 #  FORMULARIO DE DESPLIEGUE - PLATAFORMA PaaS
-#  Este es el unico archivo que el cliente debe editar.
+#  Este es el unico archivo que el cliente edita.
 # ============================================================
 appName: "mi-web-service"
 
@@ -14,15 +14,25 @@ replicaCount: 2
 autoscaling:
   enabled: true
   minReplicas: 2
-  maxReplicas: 6
+  maxReplicas: 4
   targetCPU: 70
 
 env:
   - name: "ENTORNO"
     value: "produccion"
 
-domain: "alpha.paas.local"
 containerPort: 80
+
+# --- Dominios ---------------------------------------------
+# base   lo define la plataforma, el cliente no lo modifica.
+#        El subdominio se genera como <appName>.<base>
+# propio opcional: dominio del cliente, previa verificacion
+# tls    emite certificado con cert-manager para ambos nombres
+dominio:
+  base: "paas.local"
+  propio: ""
+  tls: false
+  emisor: "letsencrypt-prod"
 
 rateLimit:
   enabled: true

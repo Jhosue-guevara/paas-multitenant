@@ -32,6 +32,8 @@ BASE = os.environ.get("PAAS_BASE", "/var/lib/paas-web")
 REGISTRO = os.path.join(BASE, "clientes.json")
 PUERTO = int(os.environ.get("PAAS_PUERTO", "8088"))
 
+DOMINIO_BASE = os.environ.get("PAAS_DOMINIO_BASE", "paas.local")
+
 DURACION_SESION = 60 * 30          # 30 minutos
 MAX_INTENTOS = 5                   # por IP antes del bloqueo
 BLOQUEO = 300                      # 5 minutos
@@ -280,7 +282,7 @@ def valores_por_defecto():
     return {
         "appName": "mi-web-service", "repository": "nginx", "tag": "alpine",
         "replicaCount": 2, "autoscaling": True, "minReplicas": 2,
-        "maxReplicas": 3, "targetCPU": 70, "domain": "app.paas.local",
+        "maxReplicas": 3, "targetCPU": 70, "dominioPropio": "", "tls": False,
         "containerPort": 80, "rpm": 300, "conexiones": 10, "env": [],
     }
 
@@ -300,7 +302,8 @@ def leer_valores(ruta):
     d["appName"] = buscar("appName", d["appName"])
     d["repository"] = buscar("repository", d["repository"])
     d["tag"] = buscar("tag", d["tag"])
-    d["domain"] = buscar("domain", d["domain"])
+    d["dominioPropio"] = buscar("propio", d["dominioPropio"]).strip('"')
+    d["tls"] = re.search(r"^\s*tls:\s*true", texto, re.M) is not None
     for k in ("replicaCount", "minReplicas", "maxReplicas", "targetCPU", "containerPort"):
         try:
             d[k] = int(buscar(k, d[k]))
@@ -346,8 +349,12 @@ def escribir_valores(ruta, d, cliente):
             L.append("    value: %s" % json.dumps(v["value"]))
     else:
         L.append("env: []")
-    L += ["", "domain: %s" % json.dumps(d["domain"]), "",
-          "containerPort: %d" % d["containerPort"], "",
+    L += ["", "containerPort: %d" % d["containerPort"], "",
+          "dominio:",
+          "  base: %s" % json.dumps(DOMINIO_BASE),
+          "  propio: %s" % json.dumps(d.get("dominioPropio", "")),
+          "  tls: %s" % ("true" if d.get("tls") else "false"),
+          '  emisor: "letsencrypt-prod"', "",
           "rateLimit:", "  enabled: true",
           "  peticionesPorMinuto: %d" % d["rpm"],
           "  conexionesSimultaneas: %d" % d["conexiones"], ""]
@@ -391,8 +398,15 @@ def validar(form, plan, actuales=None):
         d["repository"] = texto("repository", SEGURO_IMAGEN, d["repository"], "El repositorio de la imagen")
     if presente("tag"):
         d["tag"] = texto("tag", SEGURO, d["tag"], "La etiqueta de la imagen")
-    if presente("domain"):
-        d["domain"] = texto("domain", SEGURO_DOMINIO, d["domain"], "El dominio")
+    if presente("seccion_dominio"):
+        propio = (form.get("dominioPropio", [""])[0] or "").strip().lower()
+        if propio and not SEGURO_DOMINIO.match(propio):
+            errores.append("El dominio propio no tiene un formato valido.")
+        elif propio and propio.endswith("." + DOMINIO_BASE):
+            errores.append("No puede usar un subdominio de la plataforma como dominio propio.")
+        else:
+            d["dominioPropio"] = propio
+        d["tls"] = form.get("tls", ["off"])[0] == "on"
     if presente("seccion_escalado"):
         d["autoscaling"] = form.get("autoscaling", ["off"])[0] == "on"
         d["replicaCount"] = numero("replicaCount", 1, plan["maxReplicas"], d["replicaCount"], "El numero de replicas")
@@ -627,6 +641,22 @@ background:var(--blanco);border-radius:9999px;padding:6px 14px;box-shadow:0 0 0 
 .informe.aceptado{background:rgba(0,113,227,.06)}
 .informe.rechazado{background:var(--naranja-fondo);color:var(--naranja)}
 
+/* ---------- tabla de dominios ---------- */
+.tabla-envoltura{overflow-x:auto;border-radius:20px;box-shadow:0 0 0 1px var(--control)}
+.tabla{border-collapse:collapse;width:100%;font-size:14px;min-width:560px}
+.tabla th{text-align:left;font-size:12px;font-weight:600;color:var(--slate);letter-spacing:-.12px;
+padding:12px 18px;background:var(--frost);border-bottom:1px solid var(--control)}
+.tabla td{padding:14px 18px;border-bottom:1px solid var(--control);vertical-align:middle}
+.tabla tr:last-child td{border-bottom:0}
+.tabla .vacio{color:var(--slate);text-align:center}
+.estado-dom{display:inline-flex;align-items:center;gap:6px;font-size:13px}
+.estado-dom i{width:7px;height:7px;border-radius:50%}
+.estado-dom.viva{color:var(--verde)}.estado-dom.viva i{background:var(--verde)}
+.estado-dom.gris{color:var(--slate)}.estado-dom.gris i{background:var(--steel)}
+.registro-dns{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;margin:16px 0 0;
+padding:16px 20px;background:var(--frost);border-radius:16px;font-size:13px}
+.registro-dns dt{color:var(--slate)}.registro-dns dd{margin:0;font-family:var(--mono);letter-spacing:0}
+
 /* ---------- actividad ---------- */
 .actividad{list-style:none;margin:0;padding:0}
 .actividad li{display:flex;gap:16px;padding:14px 0;border-bottom:1px solid var(--control);font-size:14px}
@@ -756,6 +786,15 @@ function error(el){
     var iguales=$$('input[name=envName]',form).filter(function(i){return i.value.trim()===v;}).length;
     return iguales>1?'Ya existe una variable con este nombre.':'';
   }
+  if(r==='dominioPropio'){
+    if(v==='')return '';
+    if(/^https?:\/\//i.test(v))return 'Escríbalo sin http:// ni https://.';
+    if(!REGLAS.dominio.re.test(v))return REGLAS.dominio.msg;
+    var base=el.dataset.base||'';
+    if(base&&(v===base||v.slice(-base.length-1)==='.'+base))
+      return 'Ese es un subdominio de la plataforma; aquí va su dominio propio.';
+    return '';
+  }
   if(v==='')return 'Este campo es obligatorio.';
   var regla=REGLAS[r];
   return regla&&!regla.re.test(v)?regla.msg:'';
@@ -781,7 +820,7 @@ form.addEventListener('focusout',function(e){
   if(!el.matches||!el.matches('input[data-regla],input[type=number]')||el.type==='file')return;
   if(el.type==='text'){
     var v=el.value.trim();
-    if(el.dataset.regla==='dominio'||el.dataset.regla==='imagen')v=v.toLowerCase();
+    if(/^(dominio|dominioPropio|imagen)$/.test(el.dataset.regla))v=v.toLowerCase();
     if(v!==el.value)el.value=v;
   }
   el.dataset.tocado='1';refrescar(el);
@@ -910,6 +949,7 @@ ICONOS = {
     "salir": '<path d="M14 4h4.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H14"/><path d="m9 8-4 4 4 4M5 12h10"/>',
     "cerrar": '<path d="M6 6l12 12M18 6 6 18"/>',
     "mas": '<path d="M12 5v14M5 12h14"/>',
+    "dominios": '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.3 2.4 3.5 5.2 3.5 8.5s-1.2 6.1-3.5 8.5c-2.3-2.4-3.5-5.2-3.5-8.5s1.2-6.1 3.5-8.5z"/>',
     "subir": '<path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 16v2.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V16"/>',
 }
 
@@ -978,6 +1018,7 @@ SECCIONES = [
         ("imagen", "Imagen", "imagen"),
     ]),
     ("Ajustes", [
+        ("dominios", "Dominios", "dominios"),
         ("variables", "Variables de entorno", "variables"),
         ("limites", "Red y límites", "limites"),
     ]),
@@ -986,19 +1027,26 @@ SECCIONES = [
     ]),
 ]
 TITULOS = {"": "Resumen", "despliegue": "Despliegue", "imagen": "Imagen",
-           "variables": "Variables de entorno", "limites": "Red y límites",
+           "dominios": "Dominios", "variables": "Variables de entorno", "limites": "Red y límites",
            "configuracion": "Configuración"}
 GUIAS = {
     "": "Estado actual de su aplicación en la plataforma.",
     "despliegue": "Identidad de su aplicación y comportamiento del escalado.",
     "imagen": "Indique una imagen publicada en un registro, o envíe su Dockerfile y la "
               "plataforma construye la imagen por usted.",
+    "dominios": "Direcciones en las que responde su aplicación y su certificado de seguridad.",
     "variables": "Credenciales de base de datos, claves de API y cualquier parámetro que su "
                  "aplicación lea del entorno.",
     "limites": "Protegen su aplicación de picos de tráfico. Los topes dependen de su plan.",
     "configuracion": "Así queda registrada su aplicación en la plataforma. "
                      "Es el único archivo que usted controla.",
 }
+
+
+def subdominio(d):
+    """El subdominio que la plataforma asigna a partir del nombre de la aplicacion."""
+    app = re.sub(r"[^a-z0-9\-]", "", str(d.get("appName", "app")).lower()) or "app"
+    return "%s.%s" % (app, DOMINIO_BASE)
 
 
 def _menu(activa):
@@ -1064,7 +1112,7 @@ def _cascara(perfil, d, seccion, cuerpo, aviso="", guardar=True):
         "guia": e(GUIAS.get(seccion, "")),
         "cliente": e(perfil["nombre"]), "ns": e(perfil["namespace"]),
         "usuario": e(perfil["usuario"]), "app": e(str(d["appName"])),
-        "dominio": e(str(d["domain"])), "menu": _menu(seccion),
+        "dominio": e(subdominio(d)), "menu": _menu(seccion),
         "boton": _boton_guardar(seccion) if guardar else "",
         "aviso": aviso, "aviso_cliente": aviso_cliente, "cuerpo": cuerpo,
         "i_salir": icono("salir"),
@@ -1122,7 +1170,7 @@ def vista_resumen(perfil, d, archivo):
       <div class="dato chico">%(repo)s:%(tag)s</div>
       <div class="nota">puerto %(puerto)d &nbsp;·&nbsp; <a href="/imagen">Cambiar</a></div></div>
     <div class="estado-caja"><div class="rotulo">Dominio</div>
-      <div class="dato chico">%(dominio)s</div><div class="nota">enrutado por el balanceador</div></div>
+      <div class="dato chico">%(dominio)s</div><div class="nota">%(tls)s &nbsp;·&nbsp; <a href="/dominios">Gestionar</a></div></div>
     <div class="estado-caja"><div class="rotulo">Último cambio</div>
       <div class="dato chico">%(fecha)s</div><div class="nota">%(nvars)d variables de entorno</div></div>
   </div>
@@ -1141,8 +1189,9 @@ def vista_resumen(perfil, d, archivo):
     </ul>
   </div>""" % {
         "rep": rep, "nota": nota, "repo": e(str(d["repository"])), "tag": e(str(d["tag"])),
-        "puerto": d["containerPort"], "dominio": e(str(d["domain"])), "fecha": e(actualizado),
+        "puerto": d["containerPort"], "dominio": e(subdominio(d)), "fecha": e(actualizado),
         "nvars": len(d["env"]), "ns": e(perfil["namespace"]), "construida": linea_imagen,
+        "tls": "con certificado TLS" if d.get("tls") else "sin TLS",
         "cuotas": (barra(d["maxReplicas"] if d["autoscaling"] else d["replicaCount"],
                          plan["maxReplicas"], "Réplicas")
                    + barra(d["rpm"], plan["maxRpm"], "Peticiones por minuto")
@@ -1157,16 +1206,12 @@ def vista_despliegue(perfil, d, csrf):
 <input type="hidden" name="seccion_escalado" value="1">
 <div class="panel">
   <h3>Identidad</h3>
-  <p class="ayuda">Cómo se llama su aplicación y en qué dirección responde.</p>
+  <p class="ayuda">Cómo se llama su aplicación. Su subdominio se genera a partir de este nombre.</p>
   <div class="rejilla">
     <label class="campo"><span class="etiqueta">Nombre de la aplicación</span>
       <input type="text" name="appName" value="%(app)s" data-regla="nombre"
              autocomplete="off" autocapitalize="off" spellcheck="false">
       <span class="pista">Letras, números, punto y guion. Ej.: mi-tienda</span></label>
-    <label class="campo"><span class="etiqueta">Dominio de acceso</span>
-      <input type="text" name="domain" value="%(dominio)s" data-regla="dominio"
-             inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false">
-      <span class="pista">Solo minúsculas. Ej.: tienda.paas.local</span></label>
     <label class="campo"><span class="etiqueta">Puerto de la aplicación</span>
       <input type="number" name="containerPort" value="%(puerto)d" min="1" max="65535"
              inputmode="numeric" step="1">
@@ -1207,7 +1252,7 @@ def vista_despliegue(perfil, d, csrf):
 </div>
 %(acciones)s
 </form>""" % {
-        "csrf": e(csrf), "app": e(str(d["appName"])), "dominio": e(str(d["domain"])),
+        "csrf": e(csrf), "app": e(str(d["appName"])),
         "puerto": d["containerPort"], "auto": "checked" if d["autoscaling"] else "",
         "rep": d["replicaCount"], "minrep": d["minReplicas"], "maxcfg": d["maxReplicas"],
         "cpu": d["targetCPU"], "maxrep": perfil["plan"]["maxReplicas"],
@@ -1276,6 +1321,69 @@ def vista_imagen(perfil, d, csrf, modo="enlace", informe=None):
         "o_e": " hidden" if archivo else "", "o_a": "" if archivo else " hidden",
         "informe": bloque, "i_subir": icono("subir", 28), "acciones": _acciones("imagen"),
     }
+
+
+def vista_dominios(perfil, d, csrf):
+    e = html.escape
+    sub = subdominio(d)
+    propio = str(d.get("dominioPropio", "") or "")
+    tls = bool(d.get("tls"))
+    cifrado = "TLS · Let's Encrypt" if tls else "Sin TLS"
+
+    filas = ['<tr><td><code>%s</code></td><td>Asignado por la plataforma</td>'
+             '<td><span class="estado-dom viva"><i></i>Activo</span></td><td>%s</td></tr>'
+             % (e(sub), cifrado)]
+    if propio:
+        filas.append('<tr><td><code>%s</code></td><td>Propio</td>'
+                     '<td><span class="estado-dom gris"><i></i>Pendiente de DNS</span></td><td>%s</td></tr>'
+                     % (e(propio), cifrado))
+    else:
+        filas.append('<tr><td colspan="4" class="vacio">Sin dominio propio configurado</td></tr>')
+
+    return """<form method="post" action="/guardar/dominios" id="f-dominios" novalidate>
+<input type="hidden" name="csrf" value="%(csrf)s">
+<input type="hidden" name="seccion_dominio" value="1">
+<div class="panel">
+  <h3>Direcciones activas</h3>
+  <p class="ayuda">La plataforma le asigna un subdominio automáticamente a partir del nombre de su
+     aplicación. Si tiene un dominio propio, puede añadirlo y lo serviremos junto al asignado.</p>
+  <div class="tabla-envoltura">
+    <table class="tabla">
+      <thead><tr><th>Dominio</th><th>Origen</th><th>Estado</th><th>Cifrado</th></tr></thead>
+      <tbody>%(filas)s</tbody>
+    </table>
+  </div>
+</div>
+<div class="panel">
+  <h3>Dominio propio</h3>
+  <p class="ayuda">Escriba su dominio sin <code>http://</code>. Después cree en su proveedor de DNS
+     este registro:</p>
+  <div class="rejilla">
+    <label class="campo"><span class="etiqueta">Dominio propio (opcional)</span>
+      <input type="text" name="dominioPropio" value="%(propio)s" placeholder="tienda.ejemplo.com.sv"
+             data-regla="dominioPropio" data-base="%(base)s" inputmode="url"
+             autocomplete="off" autocapitalize="off" spellcheck="false">
+      <span class="pista">Déjelo vacío si solo usará el subdominio de la plataforma.</span></label>
+  </div>
+  <dl class="registro-dns">
+    <dt>Tipo</dt><dd>CNAME</dd>
+    <dt>Nombre</dt><dd>%(nombre_dns)s</dd>
+    <dt>Apunta a</dt><dd>%(sub)s</dd>
+  </dl>
+</div>
+<div class="panel">
+  <h3>Certificado de seguridad</h3>
+  <p class="ayuda">Con el certificado activo su aplicación responde en <code>https://%(sub)s</code>
+     y el tráfico sin cifrar se redirige automáticamente.</p>
+  <label class="interruptor" style="margin-bottom:0">
+    <input type="checkbox" role="switch" id="tls" name="tls" %(tls)s>
+    <span>Emitir certificado TLS automático (Let's Encrypt)</span></label>
+</div>
+%(acciones)s
+</form>""" % {"csrf": e(csrf), "filas": "".join(filas), "sub": e(sub), "propio": e(propio),
+              "base": e(DOMINIO_BASE), "tls": "checked" if tls else "",
+              "nombre_dns": e(propio) if propio else "su dominio",
+              "acciones": _acciones("dominios")}
 
 
 def vista_variables(perfil, d, csrf):
@@ -1406,6 +1514,8 @@ class Manejador(BaseHTTPRequestHandler):
         elif seccion == "imagen":
             modo = "archivo" if str(d["repository"]).startswith("paas/") else "enlace"
             cuerpo = vista_imagen(perfil, d, s["csrf"], modo=modo)
+        elif seccion == "dominios":
+            cuerpo = vista_dominios(perfil, d, s["csrf"])
         elif seccion == "variables":
             cuerpo = vista_variables(perfil, d, s["csrf"])
         elif seccion == "limites":
@@ -1477,6 +1587,8 @@ class Manejador(BaseHTTPRequestHandler):
                 cuerpo = vista_despliegue(perfil, d, s["csrf"])
             elif seccion == "imagen":
                 cuerpo = vista_imagen(perfil, d, s["csrf"], modo=modo, informe=informe)
+            elif seccion == "dominios":
+                cuerpo = vista_dominios(perfil, d, s["csrf"])
             elif seccion == "variables":
                 cuerpo = vista_variables(perfil, d, s["csrf"])
             else:
