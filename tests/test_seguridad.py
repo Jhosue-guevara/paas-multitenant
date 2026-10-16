@@ -577,6 +577,24 @@ class DockerfileQueUsaImagenesAjenas(WatcherBase):
         self.assertEqual(self._construir_con(
             "FROM nginx:alpine\nRUN '--mount=type=bind,from=paas/almacenes-siman/siman:b1,target=/x' cat /x/a\n"), [])
 
+    def test_arg_con_varias_asignaciones_en_una_linea(self):
+        """BuildKit expande B con el valor de A anterior a la linea, no con el nuevo."""
+        self.assertEqual(self._construir_con(
+            "ARG A=paas/almacenes-siman/siman:b1\nARG A=nginx:alpine B=${A}\nFROM ${B}\n"), [])
+
+    def test_env_con_varias_asignaciones_en_una_linea(self):
+        self.assertEqual(self._construir_con(
+            "FROM nginx:alpine\nENV A=paas/almacenes-siman/siman:b1\nENV A=nginx B=$A\n"
+            "COPY --from=${B} /a /a\n"), [])
+
+    def test_continuacion_que_parte_la_bandera(self):
+        """BuildKit une las lineas sin anadir espacio: --fr + om=... es --from=..."""
+        self.assertEqual(self._construir_con(
+            "FROM nginx:alpine\nCOPY --fr\\\nom=paas/almacenes-siman/siman:b1 /a /a\n"), [])
+
+    def test_continuacion_que_parte_la_imagen(self):
+        self.assertEqual(self._construir_con("FROM pa\\\nas/almacenes-siman/siman:b1\n"), [])
+
     def test_heredoc_se_rechaza(self):
         """
         Politica preventiva: el cuerpo de un heredoc no son instrucciones para

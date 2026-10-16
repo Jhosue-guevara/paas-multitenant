@@ -582,6 +582,10 @@ def _expansiones(texto, ambito):
     return resultados
 
 
+def _nombres_usados(texto):
+    return {m.group(1) or m.group(4) for m in _VARIABLE.finditer(texto)}
+
+
 def _lineas_logicas(texto):
     """
     Une las continuaciones como BuildKit: dentro de una continuacion salta las
@@ -613,15 +617,23 @@ def _lineas_logicas(texto):
     if "syntax" in directivas and not SYNTAX_PERMITIDA.fullmatch(directivas["syntax"]):
         errores.append("syntax no permitida: %s" % directivas["syntax"][:80])
 
-    logicas, actual, continuando = [], "", False
+    # BuildKit quita el caracter de escape y el salto de linea sin anadir nada y
+    # conserva la sangria de la linea siguiente. Si eso pega dos palabras
+    # ("--fr\" + "om=..."), se rechaza: no hay razon legitima para hacerlo.
+    logicas, actual, continuando, sin_espacio = [], "", False, False
     for linea in lineas[n:]:
         desnuda = linea.strip()
         if continuando and (not desnuda or desnuda.startswith("#")):
             continue
         if not continuando and desnuda.startswith("#"):
             continue
-        if linea.rstrip().endswith(escape):
-            actual += linea.rstrip()[:-1] + " "
+        if continuando and sin_espacio and linea[:1] not in (" ", "\t"):
+            errores.append("una continuacion de linea parte una palabra: '%s'" % desnuda[:60])
+        cuerpo = linea.rstrip()
+        if cuerpo.endswith(escape):
+            trozo = cuerpo[:-1]
+            sin_espacio = trozo[-1:] not in (" ", "\t")
+            actual += trozo
             continuando = True
             continue
         actual += linea
@@ -714,22 +726,31 @@ def referencias_ajenas(texto, namespace):
         ambitos = [globales] if etapa is None else [etapa, dict(globales, **etapa)]
 
         if instruccion == "ARG":
+            destino = globales if etapa is None else etapa
+            previo = dict(destino)                # todas se expanden con el ambito anterior a la linea
+            de_la_linea = {d.partition("=")[0] for d in resto}
             for definicion in resto:
                 nombre, igual, valor = definicion.partition("=")
-                if igual:
-                    asignar(globales if etapa is None else etapa, nombre, valor,
-                            globales if etapa is None else etapa)
+                if igual and de_la_linea & _nombres_usados(valor):
+                    destino[nombre] = INDETERMINADO
+                elif igual:
+                    asignar(destino, nombre, valor, previo)
                 elif etapa is not None and nombre in globales:
                     etapa[nombre] = globales[nombre]      # ARG global vuelto a declarar
                 else:
-                    (globales if etapa is None else etapa)[nombre] = INDETERMINADO
+                    destino[nombre] = INDETERMINADO
         elif instruccion == "ENV" and etapa is not None:
+            previo = dict(etapa)
             if resto and "=" in resto[0]:
+                de_la_linea = {d.partition("=")[0] for d in resto}
                 for definicion in resto:
                     nombre, _, valor = definicion.partition("=")
-                    asignar(etapa, nombre, valor, etapa)
+                    if de_la_linea & _nombres_usados(valor):
+                        etapa[nombre] = INDETERMINADO
+                    else:
+                        asignar(etapa, nombre, valor, previo)
             elif len(resto) >= 2:
-                asignar(etapa, resto[0], " ".join(resto[1:]), etapa)
+                asignar(etapa, resto[0], " ".join(resto[1:]), previo)
         elif instruccion == "FROM":
             if not resto:
                 errores.append("FROM sin imagen")
