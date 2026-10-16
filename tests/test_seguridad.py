@@ -530,6 +530,55 @@ class DockerfileQueUsaImagenesAjenas(WatcherBase):
     def test_variable_sin_resolver(self):
         self.assertEqual(self._construir_con("FROM ${IMAGEN}\n"), [])
 
+    # --- diferencias entre la lectura del watcher y la de BuildKit ---
+    def test_referencia_entre_comillas(self):
+        self.assertEqual(self._construir_con(
+            'FROM nginx:alpine\nCOPY --from="paas/almacenes-siman/siman:b1" /app /app\n'), [])
+
+    def test_linea_vacia_dentro_de_una_continuacion(self):
+        """BuildKit salta las lineas vacias dentro de una continuacion."""
+        self.assertEqual(self._construir_con("FROM \\\n\n  paas/almacenes-siman/siman:b1\n"), [])
+
+    def test_arg_global_no_existe_dentro_de_la_etapa(self):
+        """Sin volver a declararlo, el ARG global no existe en la etapa: se usa el valor por defecto."""
+        self.assertEqual(self._construir_con(
+            "ARG X=nginx\nFROM nginx:alpine\nCOPY --from=${X:-paas/almacenes-siman/siman:b1} /a /a\n"), [])
+
+    def test_arg_predefinido_con_valor_alternativo(self):
+        """TARGETARCH lo define BuildKit: ${TARGETARCH:+x} vale x."""
+        self.assertEqual(self._construir_con(
+            "FROM nginx:alpine\nARG TARGETARCH\n"
+            "COPY --from=${TARGETARCH:+paas/almacenes-siman/siman:b1} /a /a\n"), [])
+
+    def test_mount_con_campo_entre_comillas(self):
+        """--mount se lee como CSV: las comillas no ocultan la clave from."""
+        self.assertEqual(self._construir_con(
+            'FROM nginx:alpine\nRUN --mount=type=bind,"from=paas/almacenes-siman/siman:b1",target=/x cat /x/app\n'), [])
+
+    def test_bom_con_directiva_escape(self):
+        self.assertEqual(self._construir_con(
+            "\ufeff# escape=`\nFROM `\n  paas/almacenes-siman/siman:b1\n"), [])
+
+    def test_identificador_de_imagen(self):
+        self.assertEqual(self._construir_con("FROM 0123456789ab\n"), [])
+        self.assertEqual(self._construir_con("FROM sha256:%s\n" % ("a" * 64)), [])
+
+    def test_dockerfile_habitual_se_acepta(self):
+        """Control: construccion en dos etapas con ARG, --platform, cache y syntax oficial."""
+        llamadas = self._construir_con(
+            "# syntax=docker/dockerfile:1\n"
+            "ARG GO_VERSION=1.22\n"
+            "FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine AS build\n"
+            "WORKDIR /src\n"
+            "COPY . .\n"
+            "RUN --mount=type=cache,target=/root/.cache/go-build \\\n"
+            "    go build -o /out/app .\n"
+            "\n"
+            "FROM gcr.io/distroless/static:nonroot\n"
+            "COPY --from=build /out/app /app\n"
+            'ENTRYPOINT ["/app"]\n')
+        self.assertEqual(len(llamadas), 1)
+
     def test_etapas_propias_e_imagen_propia_se_aceptan(self):
         """Control: varias etapas, sus alias y una imagen del propio inquilino."""
         llamadas = self._construir_con(

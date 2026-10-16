@@ -15,6 +15,7 @@ import os
 import re
 import sys
 import time
+import csv
 import json
 import stat
 import shutil
@@ -516,82 +517,148 @@ def extraer_contexto(origen, destino):
 
 # ------------------------------------------------------------ imagenes que usa un Dockerfile
 # Todas las imagenes de la plataforma viven en el mismo Docker y la
-# construccion usa --pull=false. Un Dockerfile no puede partir de la imagen de
-# otro inquilino ni copiar de ella: se revisan FROM, COPY/ADD --from,
-# RUN --mount=...,from= y la directiva syntax, con los ARG ya expandidos.
+# construccion usa --pull=false: un Dockerfile no puede partir de la imagen de
+# otro inquilino ni copiar de ella.
+#
+# El watcher no intenta reproducir todo el analizador de BuildKit. Acepta solo
+# lo que puede leer sin ambiguedad y rechaza el resto:
+#   - cada referencia a una imagen (FROM, COPY/ADD --from, RUN --mount from=,
+#     # syntax=) debe cumplir una gramatica estricta, sin comillas, barras
+#     invertidas ni identificadores de imagen;
+#   - las variables se expanden con el alcance de la etapa y tambien con el
+#     global, y con los dos resultados posibles de ${X:-...} y ${X:+...}:
+#     basta que una expansion sea ajena o invalida para rechazar;
+#   - directivas desconocidas, comillas en --mount o variables sin resolver
+#     tambien se rechazan.
 _VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?:(:[-+])([^}]*))?\}|\$([A-Za-z_][A-Za-z0-9_]*)")
+_COMPONENTE = r"[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*"
+REFERENCIA_ESTRICTA = re.compile(
+    r"(?:[a-z0-9]+(?:[.-][a-z0-9]+)*(?::[0-9]{1,5})?/)?"       # registro opcional
+    + _COMPONENTE + r"(?:/" + _COMPONENTE + r")*"              # ruta del repositorio
+    + r"(?::[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?"                # etiqueta
+    + r"(?:@sha256:[a-f0-9]{64})?")                             # digest
+ALIAS_DE_ETAPA = re.compile(r"[a-z][a-z0-9_.-]*")
+SYNTAX_PERMITIDA = re.compile(r"(?:docker\.io/)?docker/dockerfile(?::[0-9][0-9a-z.-]*)?(?:@sha256:[a-f0-9]{64})?")
+DIRECTIVA = re.compile(r"#\s*([A-Za-z][A-Za-z0-9]*)\s*=\s*(.*?)\s*", re.S)
 
 
-def _expandir(texto, args):
-    """Expande $VAR, ${VAR}, ${VAR:-x} y ${VAR:+x}. Devuelve None si algo queda sin resolver."""
-    sin_resolver = []
-
-    def reemplazo(m):
+def _expansiones(texto, ambito):
+    """
+    Todas las cadenas que puede producir `texto` al expandir variables con
+    `ambito`. Devuelve None si alguna variable no se puede resolver.
+    ${X:-d} da el valor o d; ${X:+a} da a o "" (X puede ser un ARG que
+    BuildKit define por su cuenta, como TARGETARCH).
+    """
+    partes = []
+    pos = 0
+    for m in _VARIABLE.finditer(texto):
+        partes.append({texto[pos:m.start()]})
+        pos = m.end()
         nombre = m.group(1) or m.group(4)
-        valor = args.get(nombre)
+        valor = ambito.get(nombre)
         if m.group(2) == ":-":
-            return valor if valor else m.group(3)
-        if m.group(2) == ":+":
-            return m.group(3) if valor else ""
-        if valor is None:
-            sin_resolver.append(nombre)
-            return ""
-        return valor
-
-    resultado = _VARIABLE.sub(reemplazo, texto)
-    if sin_resolver or "$" in resultado:
-        return None
-    return resultado
+            partes.append({valor, m.group(3)} - {None, ""} or {""})
+        elif m.group(2) == ":+":
+            partes.append({m.group(3), ""})
+        elif valor is None:
+            return None
+        else:
+            partes.append({valor})
+    partes.append({texto[pos:]})
+    resultados = {""}
+    for opciones in partes:
+        resultados = {r + o for r in resultados for o in opciones}
+        if len(resultados) > 64:
+            return None
+    return resultados
 
 
 def _lineas_logicas(texto):
-    """Lineas de instrucciones con las continuaciones unidas, sin comentarios."""
-    lineas = texto.replace("\r\n", "\n").split("\n")
-    escape, directivas = "\\", {}
-    for linea in lineas:
-        m = re.fullmatch(r"\s*#\s*([A-Za-z]+)\s*=\s*(\S+)\s*", linea)
+    """
+    Une las continuaciones como BuildKit: dentro de una continuacion salta las
+    lineas vacias y los comentarios. Devuelve (lineas, directivas, errores).
+    """
+    lineas = texto.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    directivas, errores, n = {}, [], 0
+    while n < len(lineas):
+        m = DIRECTIVA.fullmatch(lineas[n])
         if not m:
             break
-        directivas[m.group(1).lower()] = m.group(2)
-    if directivas.get("escape") in ("`", "\\"):
-        escape = directivas["escape"]
-    logicas, actual = [], ""
-    for linea in lineas:
-        if linea.strip().startswith("#"):
+        clave = m.group(1).lower()
+        if clave not in ("syntax", "escape", "check") or clave in directivas:
+            errores.append("directiva no admitida: %s" % lineas[n][:60])
+        directivas[clave] = m.group(2)
+        n += 1
+    # Una directiva fuera del bloque inicial seria un comentario para BuildKit,
+    # pero no hay razon legitima para escribirla: se rechaza para no depender
+    # de donde termina ese bloque.
+    for linea in lineas[n:]:
+        if DIRECTIVA.fullmatch(linea.strip()) and linea.strip()[1:].strip().split("=")[0].strip().lower() in (
+                "syntax", "escape", "check"):
+            errores.append("directiva fuera del inicio del archivo: %s" % linea.strip()[:60])
+
+    escape = directivas.get("escape", "\\")
+    if escape not in ("\\", "`"):
+        errores.append("caracter de escape no admitido: %r" % escape[:5])
+        escape = "\\"
+    if "syntax" in directivas and not SYNTAX_PERMITIDA.fullmatch(directivas["syntax"]):
+        errores.append("syntax no permitida: %s" % directivas["syntax"][:80])
+
+    logicas, actual, continuando = [], "", False
+    for linea in lineas[n:]:
+        desnuda = linea.strip()
+        if continuando and (not desnuda or desnuda.startswith("#")):
+            continue
+        if not continuando and desnuda.startswith("#"):
             continue
         if linea.rstrip().endswith(escape):
             actual += linea.rstrip()[:-1] + " "
+            continuando = True
             continue
         actual += linea
+        continuando = False
         if actual.strip():
             logicas.append(actual.strip())
         actual = ""
     if actual.strip():
         logicas.append(actual.strip())
-    return logicas, directivas
+    return logicas, directivas, errores
 
 
 def referencias_ajenas(texto, namespace):
-    """Errores por cada imagen de otro inquilino o referencia sin resolver en el Dockerfile."""
-    lineas, directivas = _lineas_logicas(texto)
-    errores = []
+    """Motivos por los que el Dockerfile no puede construirse para `namespace`."""
+    texto = texto.lstrip("\ufeff")
+    lineas, directivas, errores = _lineas_logicas(texto)
 
-    def revisar(referencia, args, etapas, donde):
-        ref = _expandir(referencia, args)
-        if ref is None:
-            errores.append("%s: '%s' usa una variable que la plataforma no puede resolver"
-                           % (donde, referencia[:80]))
+    def revisar(referencia, ambitos, etapas, donde, es_from):
+        if any(c in referencia for c in "\"'\\`"):
+            errores.append("%s: '%s' lleva comillas o caracteres de escape" % (donde, referencia[:80]))
             return
-        ref = ref.strip().lower()
-        if ref in etapas or ref.isdigit() or ref == "scratch":
-            return
-        if imagen_de_otro_inquilino(ref, namespace):
-            errores.append("%s: '%s' es una imagen de otro cliente" % (donde, ref[:80]))
+        candidatas = set()
+        for ambito in ambitos:
+            exp = _expansiones(referencia, ambito)
+            if exp is None:
+                errores.append("%s: '%s' usa una variable que la plataforma no puede resolver"
+                               % (donde, referencia[:80]))
+                return
+            candidatas |= exp
+        for ref in sorted(candidatas):
+            if ref.lower() in etapas:
+                continue
+            if not es_from and ref.isdigit():
+                continue                          # COPY --from=0: indice de etapa
+            if es_from and ref == "scratch":
+                continue
+            if (not REFERENCIA_ESTRICTA.fullmatch(ref) or ref.startswith("sha256:")
+                    or re.fullmatch(r"[a-f0-9]{12}|[a-f0-9]{64}", ref)):
+                errores.append("%s: '%s' no es una referencia de imagen admitida" % (donde, ref[:80]))
+            elif imagen_de_otro_inquilino(ref, namespace):
+                errores.append("%s: '%s' es una imagen de otro cliente" % (donde, ref[:80]))
 
     if "syntax" in directivas:
-        revisar(directivas["syntax"], {}, set(), "syntax")
+        revisar(directivas["syntax"], [{}], set(), "syntax", True)
 
-    globales, etapa_args, etapas, en_etapa = {}, {}, set(), False
+    globales, etapa, etapas = {}, None, set()
     for linea in lineas:
         partes = linea.split()
         instruccion = partes[0].upper()
@@ -599,34 +666,60 @@ def referencias_ajenas(texto, namespace):
             partes = partes[1:]
             instruccion = partes[0].upper()
         resto = partes[1:]
-        args = dict(globales, **etapa_args)
+        # Dentro de una etapa BuildKit solo ve los ARG y ENV declarados en ella;
+        # por prudencia tambien se prueba con los globales.
+        ambitos = [globales] if etapa is None else [etapa, dict(globales, **etapa)]
 
         if instruccion == "ARG":
             for definicion in resto:
-                nombre, _, valor = definicion.partition("=")
-                destino = etapa_args if en_etapa else globales
-                if "=" in definicion:
-                    destino[nombre] = _expandir(valor.strip('"\''), args) or ""
-                elif en_etapa and nombre in globales:
-                    destino[nombre] = globales[nombre]
+                nombre, igual, valor = definicion.partition("=")
+                if etapa is None:
+                    exp = _expansiones(valor, globales) if igual else None
+                    globales[nombre] = exp.pop() if exp and len(exp) == 1 else ("" if igual else None)
+                    if globales[nombre] is None:
+                        del globales[nombre]
+                elif igual:
+                    exp = _expansiones(valor, etapa)
+                    etapa[nombre] = exp.pop() if exp and len(exp) == 1 else ""
+                elif nombre in globales:
+                    etapa[nombre] = globales[nombre]
+        elif instruccion == "ENV" and etapa is not None:
+            if resto and "=" in resto[0]:
+                for definicion in resto:
+                    nombre, _, valor = definicion.partition("=")
+                    etapa[nombre] = valor
+            elif len(resto) >= 2:
+                etapa[resto[0]] = " ".join(resto[1:])
         elif instruccion == "FROM":
             sin_banderas = [t for t in resto if not t.startswith("--")]
-            if sin_banderas:
-                revisar(sin_banderas[0], globales, etapas, "FROM")
+            if not sin_banderas:
+                errores.append("FROM sin imagen")
+                continue
+            revisar(sin_banderas[0], [globales], etapas, "FROM", True)
             if len(sin_banderas) >= 3 and sin_banderas[1].upper() == "AS":
-                etapas.add(sin_banderas[2].lower())
-            en_etapa, etapa_args = True, {}
+                alias = sin_banderas[2].lower()
+                if ALIAS_DE_ETAPA.fullmatch(alias):
+                    etapas.add(alias)
+                else:
+                    errores.append("FROM: alias de etapa no admitido '%s'" % alias[:40])
+            etapa = {}
         elif instruccion in ("COPY", "ADD"):
             for t in resto:
                 if t.lower().startswith("--from="):
-                    revisar(t.split("=", 1)[1], args, etapas, instruccion + " --from")
+                    revisar(t.split("=", 1)[1], ambitos, etapas, instruccion + " --from", False)
         elif instruccion == "RUN":
             for t in resto:
-                if t.lower().startswith("--mount="):
-                    for opcion in t.split("=", 1)[1].split(","):
-                        clave, _, valor = opcion.partition("=")
-                        if clave.strip().lower() == "from":
-                            revisar(valor, args, etapas, "RUN --mount")
+                if not t.lower().startswith("--mount="):
+                    continue
+                especificacion = t.split("=", 1)[1]
+                if any(c in especificacion for c in "\"'\\`"):
+                    errores.append("RUN --mount: '%s' lleva comillas o caracteres de escape"
+                                   % especificacion[:80])
+                    continue
+                for opcion in next(csv.reader([especificacion])):
+                    clave, _, valor = opcion.partition("=")
+                    if clave.strip().lower() == "from":
+                        revisar(valor.strip(), ambitos, etapas, "RUN --mount", False)
     return errores
 
 
@@ -715,7 +808,7 @@ def construir_imagen(cliente, conf, carpeta, entrada=None):
 
         try:
             texto_dockerfile = leer_regular(os.path.join(contexto, "Dockerfile"),
-                                            256 * 1024).decode("utf-8", "replace")
+                                            256 * 1024).decode("utf-8-sig", "replace")
         except ValueError as err:
             registrar("RECHAZADO  %s -> %s" % (cliente, err))
             return fallo("No se pudo leer el Dockerfile: %s." % err)
