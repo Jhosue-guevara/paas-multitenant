@@ -514,6 +514,122 @@ def extraer_contexto(origen, destino):
     return destino
 
 
+# ------------------------------------------------------------ imagenes que usa un Dockerfile
+# Todas las imagenes de la plataforma viven en el mismo Docker y la
+# construccion usa --pull=false. Un Dockerfile no puede partir de la imagen de
+# otro inquilino ni copiar de ella: se revisan FROM, COPY/ADD --from,
+# RUN --mount=...,from= y la directiva syntax, con los ARG ya expandidos.
+_VARIABLE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?:(:[-+])([^}]*))?\}|\$([A-Za-z_][A-Za-z0-9_]*)")
+
+
+def _expandir(texto, args):
+    """Expande $VAR, ${VAR}, ${VAR:-x} y ${VAR:+x}. Devuelve None si algo queda sin resolver."""
+    sin_resolver = []
+
+    def reemplazo(m):
+        nombre = m.group(1) or m.group(4)
+        valor = args.get(nombre)
+        if m.group(2) == ":-":
+            return valor if valor else m.group(3)
+        if m.group(2) == ":+":
+            return m.group(3) if valor else ""
+        if valor is None:
+            sin_resolver.append(nombre)
+            return ""
+        return valor
+
+    resultado = _VARIABLE.sub(reemplazo, texto)
+    if sin_resolver or "$" in resultado:
+        return None
+    return resultado
+
+
+def _lineas_logicas(texto):
+    """Lineas de instrucciones con las continuaciones unidas, sin comentarios."""
+    lineas = texto.replace("\r\n", "\n").split("\n")
+    escape, directivas = "\\", {}
+    for linea in lineas:
+        m = re.fullmatch(r"\s*#\s*([A-Za-z]+)\s*=\s*(\S+)\s*", linea)
+        if not m:
+            break
+        directivas[m.group(1).lower()] = m.group(2)
+    if directivas.get("escape") in ("`", "\\"):
+        escape = directivas["escape"]
+    logicas, actual = [], ""
+    for linea in lineas:
+        if linea.strip().startswith("#"):
+            continue
+        if linea.rstrip().endswith(escape):
+            actual += linea.rstrip()[:-1] + " "
+            continue
+        actual += linea
+        if actual.strip():
+            logicas.append(actual.strip())
+        actual = ""
+    if actual.strip():
+        logicas.append(actual.strip())
+    return logicas, directivas
+
+
+def referencias_ajenas(texto, namespace):
+    """Errores por cada imagen de otro inquilino o referencia sin resolver en el Dockerfile."""
+    lineas, directivas = _lineas_logicas(texto)
+    errores = []
+
+    def revisar(referencia, args, etapas, donde):
+        ref = _expandir(referencia, args)
+        if ref is None:
+            errores.append("%s: '%s' usa una variable que la plataforma no puede resolver"
+                           % (donde, referencia[:80]))
+            return
+        ref = ref.strip().lower()
+        if ref in etapas or ref.isdigit() or ref == "scratch":
+            return
+        if imagen_de_otro_inquilino(ref, namespace):
+            errores.append("%s: '%s' es una imagen de otro cliente" % (donde, ref[:80]))
+
+    if "syntax" in directivas:
+        revisar(directivas["syntax"], {}, set(), "syntax")
+
+    globales, etapa_args, etapas, en_etapa = {}, {}, set(), False
+    for linea in lineas:
+        partes = linea.split()
+        instruccion = partes[0].upper()
+        if instruccion == "ONBUILD" and len(partes) > 1:
+            partes = partes[1:]
+            instruccion = partes[0].upper()
+        resto = partes[1:]
+        args = dict(globales, **etapa_args)
+
+        if instruccion == "ARG":
+            for definicion in resto:
+                nombre, _, valor = definicion.partition("=")
+                destino = etapa_args if en_etapa else globales
+                if "=" in definicion:
+                    destino[nombre] = _expandir(valor.strip('"\''), args) or ""
+                elif en_etapa and nombre in globales:
+                    destino[nombre] = globales[nombre]
+        elif instruccion == "FROM":
+            sin_banderas = [t for t in resto if not t.startswith("--")]
+            if sin_banderas:
+                revisar(sin_banderas[0], globales, etapas, "FROM")
+            if len(sin_banderas) >= 3 and sin_banderas[1].upper() == "AS":
+                etapas.add(sin_banderas[2].lower())
+            en_etapa, etapa_args = True, {}
+        elif instruccion in ("COPY", "ADD"):
+            for t in resto:
+                if t.lower().startswith("--from="):
+                    revisar(t.split("=", 1)[1], args, etapas, instruccion + " --from")
+        elif instruccion == "RUN":
+            for t in resto:
+                if t.lower().startswith("--mount="):
+                    for opcion in t.split("=", 1)[1].split(","):
+                        clave, _, valor = opcion.partition("=")
+                        if clave.strip().lower() == "from":
+                            revisar(valor, args, etapas, "RUN --mount")
+    return errores
+
+
 # Nombres que el panel usa al depositar la subida (registrar_construccion).
 ARCHIVOS_DE_SUBIDA = {"Dockerfile", "contexto.tar.gz", "contexto.tar", "contexto.zip",
                       "contexto.tar.bz2", "contexto.tar.xz"}
@@ -596,6 +712,17 @@ def construir_imagen(cliente, conf, carpeta, entrada=None):
         except Exception as err:
             registrar("RECHAZADO  %s -> %s" % (cliente, err))
             return fallo("El contexto fue rechazado: %s." % err)
+
+        try:
+            texto_dockerfile = leer_regular(os.path.join(contexto, "Dockerfile"),
+                                            256 * 1024).decode("utf-8", "replace")
+        except ValueError as err:
+            registrar("RECHAZADO  %s -> %s" % (cliente, err))
+            return fallo("No se pudo leer el Dockerfile: %s." % err)
+        ajenas = referencias_ajenas(texto_dockerfile, conf["namespace"])
+        if ajenas:
+            registrar("RECHAZADO  %s -> %s" % (cliente, "; ".join(ajenas)))
+            return fallo("El Dockerfile usa imagenes que no pertenecen a este cliente.", ajenas)
 
         cmd = ["docker", "build",
                "--tag", imagen,

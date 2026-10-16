@@ -487,6 +487,61 @@ class ImagenesDeOtroInquilino(WatcherBase):
         self.assertEqual(etiquetas, ["paas/super-selectos/tienda:b1"])
 
 
+class DockerfileQueUsaImagenesAjenas(WatcherBase):
+    """
+    Las imagenes de todos los inquilinos estan en el mismo Docker y la
+    construccion usa --pull=false: un Dockerfile podria partir de la imagen
+    privada de otro cliente o copiar archivos de ella.
+    """
+
+    def _construir_con(self, dockerfile):
+        carpeta = os.path.join(self.w.RAIZ, "super-selectos", "build")
+        os.makedirs(carpeta, exist_ok=True)
+        with open(os.path.join(carpeta, "Dockerfile"), "wb") as fh:
+            fh.write(dockerfile.encode("utf-8"))
+        with open(os.path.join(carpeta, "solicitud.json"), "w", encoding="utf-8") as fh:
+            json.dump({"archivo": "Dockerfile", "etiqueta": "b%d" % len(self.llamadas),
+                       "etiqueta_app": "tienda", "nombre_original": "Dockerfile",
+                       "formato": "texto", "imagen_base": "nginx"}, fh)
+        self.w.construir_imagen("super-selectos", self.w.CLIENTES["super-selectos"], carpeta, {})
+        return self.docker_llamado()
+
+    def test_from_imagen_de_otro(self):
+        self.assertEqual(self._construir_con("FROM paas/almacenes-siman/siman:b1\n"), [])
+
+    def test_from_con_prefijo_de_registro(self):
+        self.assertEqual(self._construir_con("FROM docker.io/paas/almacenes-siman/siman:b1\n"), [])
+
+    def test_from_escondido_en_arg(self):
+        self.assertEqual(self._construir_con(
+            "ARG BASE=paas/almacenes-siman/siman\nFROM ${BASE}:b1\n"), [])
+
+    def test_from_partido_en_dos_lineas(self):
+        self.assertEqual(self._construir_con("FROM \\\n  paas/almacenes-siman/siman:b1\n"), [])
+
+    def test_copy_from_imagen_de_otro(self):
+        self.assertEqual(self._construir_con(
+            "FROM nginx:alpine\nCOPY --from=paas/almacenes-siman/siman:b1 /app /app\n"), [])
+
+    def test_run_mount_from_imagen_de_otro(self):
+        self.assertEqual(self._construir_con(
+            "FROM nginx:alpine\nRUN --mount=type=bind,from=paas/almacenes-siman/siman:b1,target=/x cat /x/app\n"), [])
+
+    def test_variable_sin_resolver(self):
+        self.assertEqual(self._construir_con("FROM ${IMAGEN}\n"), [])
+
+    def test_etapas_propias_e_imagen_propia_se_aceptan(self):
+        """Control: varias etapas, sus alias y una imagen del propio inquilino."""
+        llamadas = self._construir_con(
+            "ARG VERSION=alpine\n"
+            "FROM nginx:${VERSION} AS base\n"
+            "FROM paas/super-selectos/tienda:b0 AS anterior\n"
+            "FROM base\n"
+            "COPY --from=anterior /usr/share/nginx/html /usr/share/nginx/html\n"
+            "COPY --from=0 /etc/nginx /etc/nginx\n")
+        self.assertEqual(len(llamadas), 1)
+
+
 # ============================================================ 2. enlaces en el contexto
 class EnlacesEnDeteccion(unittest.TestCase):
     def setUp(self):
