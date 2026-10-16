@@ -595,6 +595,18 @@ class DockerfileQueUsaImagenesAjenas(WatcherBase):
     def test_continuacion_que_parte_la_imagen(self):
         self.assertEqual(self._construir_con("FROM pa\\\nas/almacenes-siman/siman:b1\n"), [])
 
+    def test_espacio_unicode_tras_el_escape(self):
+        """
+        Python toma \\f como espacio y une las lineas; BuildKit solo admite
+        espacio y tabulador tras el escape, asi que para el son dos lineas.
+        """
+        self.assertEqual(self._construir_con(
+            "FROM nginx:alpine \\\f\nFROM paas/almacenes-siman/siman:b1\n"), [])
+
+    def test_espacio_duro_entre_palabras(self):
+        self.assertEqual(self._construir_con(
+            "FROM nginx:alpine\nCOPY\u00a0--from=paas/almacenes-siman/siman:b1 /a /a\n"), [])
+
     def test_heredoc_se_rechaza(self):
         """
         Politica preventiva: el cuerpo de un heredoc no son instrucciones para

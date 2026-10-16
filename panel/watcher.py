@@ -23,6 +23,7 @@ import hashlib
 import tarfile
 import zipfile
 import tempfile
+import unicodedata
 import subprocess
 import datetime
 
@@ -629,7 +630,7 @@ def _lineas_logicas(texto):
             continue
         if continuando and sin_espacio and linea[:1] not in (" ", "\t"):
             errores.append("una continuacion de linea parte una palabra: '%s'" % desnuda[:60])
-        cuerpo = linea.rstrip()
+        cuerpo = linea.rstrip(" \t")
         if cuerpo.endswith(escape):
             trozo = cuerpo[:-1]
             sin_espacio = trozo[-1:] not in (" ", "\t")
@@ -671,6 +672,15 @@ def referencias_ajenas(texto, namespace):
     """Motivos por los que el Dockerfile no puede construirse para `namespace`."""
     texto = texto.lstrip("\ufeff")
     lineas, directivas, errores = _lineas_logicas(texto)
+    # Python y Go no coinciden en que es un espacio: fuera de espacio,
+    # tabulador y salto de linea no se admite ningun espacio ni caracter de
+    # control, para que las dos lecturas no puedan diferir.
+    raros = sorted({c for c in texto
+                    if (c.isspace() or unicodedata.category(c) in ("Cc", "Zs", "Zl", "Zp", "Cf"))
+                    and c not in " \t\n\r"})
+    if raros:
+        errores.append("el Dockerfile contiene espacios o caracteres de control no admitidos (%s)"
+                       % ", ".join("U+%04X" % ord(c) for c in raros[:6]))
     if "<<" in texto:
         # El cuerpo de un heredoc no son instrucciones para BuildKit y este
         # lector no lo distingue: no se admiten.
