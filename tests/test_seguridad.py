@@ -142,14 +142,22 @@ class WatcherBase(unittest.TestCase):
         self.llamadas = []
         self.ingress_del_cluster = {"items": []}
         self.al_construir = None
+        # Docker simulado: imagenes locales del almacen y fallos a voluntad.
+        self.almacen = set()
+        self.minikube_falla = False
+        self.rmi_falla = False
         self.w.subprocess.run = self._ejecutar
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
+    @staticmethod
+    def _resultado(codigo=0, salida="", error=""):
+        return types.SimpleNamespace(returncode=codigo, stdout=salida, stderr=error)
+
     def _ejecutar(self, cmd, **kw):
         llamada = {"cmd": list(cmd)}
-        if cmd[0] == "docker":
+        if cmd[:2] == ["docker", "build"]:
             contexto = cmd[-1]
             dockerfile = cmd[cmd.index("--file") + 1]
             with open(dockerfile, "rb") as fh:
@@ -157,6 +165,36 @@ class WatcherBase(unittest.TestCase):
             llamada["archivos"] = sorted(os.listdir(contexto))
             if self.al_construir:
                 self.al_construir()
+            self.llamadas.append(llamada)
+            # Una imagen paas/ solo existe si esta en el almacen local.
+            for linea in llamada["dockerfile"].decode("utf-8", "replace").splitlines():
+                partes = linea.split()
+                if partes and partes[0].upper() == "FROM" and len(partes) > 1:
+                    base = partes[1]
+                    if base.startswith("paas/") and base not in self.almacen:
+                        llamada["fallo"] = "pull access denied for %s" % base
+                        return self._resultado(1, error=llamada["fallo"])
+                    llamada.setdefault("bases", []).append(base)
+            self.almacen.add(cmd[cmd.index("--tag") + 1])
+            return self._resultado()
+        if cmd[:3] == ["docker", "image", "ls"]:
+            self.llamadas.append(llamada)
+            return self._resultado(salida="\n".join(sorted(self.almacen)) + "\n")
+        if cmd[:2] == ["docker", "rmi"]:
+            self.llamadas.append(llamada)
+            if self.rmi_falla:
+                return self._resultado(1, error="conflict: unable to remove")
+            for nombre in cmd[2:]:
+                if not nombre.startswith("-"):
+                    self.almacen.discard(nombre)
+            return self._resultado()
+        if cmd[:2] == ["docker", "builder"]:
+            self.llamadas.append(llamada)
+            return self._resultado()
+        if "image" in cmd and "load" in cmd:
+            llamada["almacen"] = set(self.almacen)
+            self.llamadas.append(llamada)
+            return self._resultado(1, error="minikube no responde") if self.minikube_falla else self._resultado()
         if cmd[0] == "helm":
             llamada["values_ruta"] = cmd[cmd.index("--values") + 1]
             with open(llamada["values_ruta"], encoding="utf-8") as fh:
@@ -174,7 +212,18 @@ class WatcherBase(unittest.TestCase):
         return [c["values"] for c in self.llamadas if c["cmd"][0] == "helm"]
 
     def docker_llamado(self):
-        return [c for c in self.llamadas if c["cmd"][0] == "docker"]
+        """Solo las construcciones (docker build)."""
+        return [c for c in self.llamadas if c["cmd"][:2] == ["docker", "build"]]
+
+    def construir_para(self, cliente, dockerfile, app="app", etiqueta="b1"):
+        carpeta = os.path.join(self.w.RAIZ, cliente, "build")
+        os.makedirs(carpeta, exist_ok=True)
+        with open(os.path.join(carpeta, "Dockerfile"), "wb") as fh:
+            fh.write(dockerfile.encode("utf-8"))
+        with open(os.path.join(carpeta, "solicitud.json"), "w", encoding="utf-8") as fh:
+            json.dump({"archivo": "Dockerfile", "etiqueta": etiqueta, "etiqueta_app": app,
+                       "nombre_original": "Dockerfile", "formato": "texto", "imagen_base": "nginx"}, fh)
+        return self.w.construir_imagen(cliente, self.w.CLIENTES[cliente], carpeta, {})
 
     def cliente(self, nombre, texto_values):
         carpeta = os.path.join(self.w.RAIZ, nombre)
@@ -649,6 +698,56 @@ class DockerfileQueUsaImagenesAjenas(WatcherBase):
             "COPY --from=anterior /usr/share/nginx/html /usr/share/nginx/html\n"
             "COPY --from=0 /etc/nginx /etc/nginx\n")
         self.assertEqual(len(llamadas), 1)
+
+
+class AlmacenDeImagenes(WatcherBase):
+    """
+    Defensa principal del aislamiento: las imagenes de los inquilinos no se
+    quedan en el Docker donde se construye. Asi, aunque un Dockerfile engane
+    al analizador, la imagen ajena no existe para la siguiente construccion.
+    """
+
+    def test_la_imagen_no_queda_en_el_almacen(self):
+        self.assertTrue(self.construir_para("super-selectos", "FROM nginx:alpine\n", app="tienda"))
+        self.assertEqual(self.almacen, set(), "la imagen sigue en el Docker de construccion")
+        cargas = [c for c in self.llamadas if "load" in c["cmd"]]
+        self.assertIn("paas/super-selectos/tienda:b1", cargas[0]["almacen"],
+                      "la imagen debe borrarse despues de cargarla en el cluster, no antes")
+
+    def test_tampoco_queda_si_falla_la_carga(self):
+        self.minikube_falla = True
+        self.assertFalse(self.construir_para("super-selectos", "FROM nginx:alpine\n", app="tienda"))
+        self.assertEqual(self.almacen, set())
+
+    def test_la_cache_de_construccion_se_vacia(self):
+        """RUN --mount=type=cache se comparte por id entre construcciones del mismo Docker."""
+        self.construir_para("super-selectos", "FROM nginx:alpine\n", app="tienda")
+        posicion_build = max(i for i, c in enumerate(self.llamadas) if c["cmd"][:2] == ["docker", "build"])
+        vaciados = [i for i, c in enumerate(self.llamadas) if c["cmd"][:3] == ["docker", "builder", "prune"]]
+        self.assertTrue(any(i > posicion_build for i in vaciados), "la cache de BuildKit no se vacio")
+
+    def test_aunque_el_analizador_falle_la_imagen_ajena_no_existe(self):
+        """Se desactiva el analizador para simular una evasion que todavia no conocemos."""
+        self.assertTrue(self.construir_para("super-selectos", "FROM nginx:alpine\n", app="tienda"))
+        # La etiqueta exacta que recibio la imagen de la victima, sea cual sea el formato.
+        victima = self.docker_llamado()[0]["cmd"][self.docker_llamado()[0]["cmd"].index("--tag") + 1]
+        self.w.referencias_ajenas = lambda texto, namespace: []
+        resultado = self.construir_para("almacenes-siman", "FROM %s\n" % victima, app="siman")
+        heredadas = [c for c in self.docker_llamado() if victima in c.get("bases", [])]
+        self.assertEqual(heredadas, [], "otro cliente construyo a partir de la imagen ajena")
+        self.assertFalse(resultado)
+
+    def test_no_construye_si_el_almacen_no_esta_limpio(self):
+        self.almacen.add("paas/almacenes-siman/siman:b0")
+        self.rmi_falla = True
+        self.assertFalse(self.construir_para("super-selectos", "FROM nginx:alpine\n", app="tienda"))
+        self.assertEqual(self.docker_llamado(), [], "construyo con imagenes de otro cliente en el almacen")
+
+    def test_al_arrancar_se_vacia_el_almacen(self):
+        """Las imagenes que ya estaban en el servidor antes de este cambio tambien se retiran."""
+        self.almacen.update({"paas/super-selectos/tienda:b0", "paas/tienda:b20261009", "nginx:alpine"})
+        self.assertTrue(self.w.vaciar_almacen())
+        self.assertEqual(self.almacen, {"nginx:alpine"})
 
 
 # ============================================================ 2. enlaces en el contexto

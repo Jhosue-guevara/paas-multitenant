@@ -55,13 +55,22 @@ KUBECTL = os.environ.get("PAAS_KUBECTL", "kubectl")
 REGISTROS_POR_DEFECTO = ("docker.io/", "index.docker.io/", "registry-1.docker.io/")
 
 
-def imagen_de_otro_inquilino(repositorio, namespace):
+def _sin_registro_por_defecto(repositorio):
     r = str(repositorio).lower()
     for registro in REGISTROS_POR_DEFECTO:
         if r.startswith(registro):
-            r = r[len(registro):]
-            break
-    return (r == "paas" or r.startswith("paas/")) and not r.startswith("paas/%s/" % namespace)
+            return r[len(registro):]
+    return r
+
+
+def es_imagen_de_la_plataforma(repositorio):
+    r = _sin_registro_por_defecto(repositorio)
+    return r == "paas" or r.startswith("paas/")
+
+
+def imagen_de_otro_inquilino(repositorio, namespace):
+    r = _sin_registro_por_defecto(repositorio)
+    return es_imagen_de_la_plataforma(r) and not r.startswith("paas/%s/" % namespace)
 
 # Que cliente corresponde a que namespace y que release de Helm
 CLIENTES = {
@@ -516,10 +525,56 @@ def extraer_contexto(origen, destino):
     return destino
 
 
+# ------------------------------------------------------------ almacen de imagenes
+# DEFENSA PRINCIPAL del aislamiento entre inquilinos en la construccion.
+#
+# Todas las construcciones usan el mismo Docker. Si la imagen de un inquilino
+# se quedara en el, otro podria partir de ella o copiar de ella (FROM,
+# COPY --from, RUN --mount from=...). En lugar de depender de leer bien cada
+# Dockerfile, la imagen se retira del Docker en cuanto se carga en el cluster
+# y se vacia la cache de BuildKit (los RUN --mount=type=cache se comparten
+# por id entre construcciones). Las construcciones son una tras otra, asi que
+# cada una empieza con el almacen limpio.
+#
+# Falla cerrado: si queda alguna imagen paas/ que no se puede retirar, no se
+# construye nada hasta que el administrador lo resuelva.
+def _docker(args, limite=300):
+    try:
+        return subprocess.run(["docker"] + args, capture_output=True, text=True, timeout=limite)
+    except subprocess.TimeoutExpired:
+        return None
+
+
+def imagenes_de_la_plataforma():
+    """Imagenes paas/ presentes en el Docker de construccion, o None si no se pudo consultar."""
+    r = _docker(["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"], 60)
+    if r is None or r.returncode != 0:
+        return None
+    return sorted({linea.strip() for linea in r.stdout.splitlines()
+                   if linea.strip() and es_imagen_de_la_plataforma(linea.strip())})
+
+
+def vaciar_almacen():
+    """Retira las imagenes paas/ y la cache de BuildKit. Devuelve True si quedo limpio."""
+    presentes = imagenes_de_la_plataforma()
+    if presentes is None:
+        registrar("ERROR  no se pudo consultar el almacen de imagenes de construccion")
+        return False
+    if presentes:
+        _docker(["rmi", "--force"] + presentes)
+    _docker(["builder", "prune", "--all", "--force"], 600)
+    restantes = imagenes_de_la_plataforma()
+    if restantes:
+        registrar("ERROR  no se pudieron retirar del almacen: %s" % ", ".join(restantes[:6]))
+        return False
+    return restantes is not None
+
+
 # ------------------------------------------------------------ imagenes que usa un Dockerfile
-# Todas las imagenes de la plataforma viven en el mismo Docker y la
-# construccion usa --pull=false: un Dockerfile no puede partir de la imagen de
-# otro inquilino ni copiar de ella.
+# SEGUNDA BARRERA. La defensa principal es vaciar_almacen(): las imagenes de
+# otros inquilinos no estan en el Docker cuando se construye. Esta revision
+# solo rechaza antes, con un mensaje claro, los Dockerfiles que lo intentan.
+# No se sigue ampliando para imitar cada detalle de BuildKit.
 #
 # El watcher no intenta reproducir todo el analizador de BuildKit. Acepta solo
 # lo que puede leer sin ambiguedad y rechaza el resto:
@@ -852,6 +907,7 @@ def construir_imagen(cliente, conf, carpeta, entrada=None):
                  str(sol.get("imagen_base", ""))[:80]))
 
     temporal = tempfile.mkdtemp(prefix="paas-build-")
+    construido = False
     try:
         # Se copia la subida a la carpeta temporal del watcher y se trabaja
         # sobre la copia: si el archivo de build/ fuera un enlace a un secreto
@@ -883,6 +939,10 @@ def construir_imagen(cliente, conf, carpeta, entrada=None):
             registrar("RECHAZADO  %s -> %s" % (cliente, "; ".join(ajenas)))
             return fallo("El Dockerfile usa imagenes que no pertenecen a este cliente.", ajenas)
 
+        if not vaciar_almacen():
+            return fallo("El almacen de imagenes de construccion no esta limpio; "
+                         "la plataforma no construira hasta que el administrador lo revise.")
+        construido = True
         cmd = ["docker", "build",
                "--tag", imagen,
                "--memory", MEMORIA_BUILD,
@@ -925,6 +985,9 @@ def construir_imagen(cliente, conf, carpeta, entrada=None):
         return True
     finally:
         shutil.rmtree(temporal, ignore_errors=True)
+        # Salga bien o mal la construccion o la carga, la imagen no se queda.
+        if construido and not vaciar_almacen():
+            registrar("ERROR  %s -> la imagen %s no se pudo retirar del almacen" % (cliente, imagen))
 
 
 def desplegar(cliente, conf, ruta, entrada=None):
@@ -1023,6 +1086,8 @@ def main():
 
     estado = cargar_estado()
     sembrar_dominios()
+    if vaciar_almacen():
+        registrar("Almacen de imagenes de construccion limpio")
 
     while True:
         for cliente, conf in CLIENTES.items():
