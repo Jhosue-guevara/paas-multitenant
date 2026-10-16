@@ -44,6 +44,23 @@ SEGURO_VAR = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
 EMISOR_TLS = os.environ.get("PAAS_EMISOR_TLS", "letsencrypt-prod")
 KUBECTL = os.environ.get("PAAS_KUBECTL", "kubectl")
 
+
+# Las imagenes que construye la plataforma se cargan en los nodos como
+# paas/<namespace>/<app>:<etiqueta>. Son privadas de cada inquilino: nadie
+# puede desplegar una imagen paas/ que no lleve su propio namespace. Se
+# quita antes el registro por defecto, porque docker.io/paas/... es la misma
+# imagen local que paas/...
+REGISTROS_POR_DEFECTO = ("docker.io/", "index.docker.io/", "registry-1.docker.io/")
+
+
+def imagen_de_otro_inquilino(repositorio, namespace):
+    r = str(repositorio).lower()
+    for registro in REGISTROS_POR_DEFECTO:
+        if r.startswith(registro):
+            r = r[len(registro):]
+            break
+    return (r == "paas" or r.startswith("paas/")) and not r.startswith("paas/%s/" % namespace)
+
 # Que cliente corresponde a que namespace y que release de Helm
 CLIENTES = {
     "super-selectos": {"namespace": "super-selectos", "release": "tienda-selectos"},
@@ -404,6 +421,10 @@ def validar_contra_plan(cliente, d):
         fallas.append("nombre de aplicacion no valido")
     if not SEGURO_IMAGEN.match(d["image"]["repository"]) or not SEGURO_NOMBRE.match(d["image"]["tag"]):
         fallas.append("imagen no valida")
+    namespace = CLIENTES.get(cliente, {}).get("namespace", cliente)
+    if imagen_de_otro_inquilino(d["image"]["repository"], namespace):
+        fallas.append("la imagen %s no fue construida para este cliente; las imagenes de la "
+                      "plataforma deben empezar por paas/%s/" % (d["image"]["repository"][:80], namespace))
     if len(d["env"]) > 12:
         fallas.append("mas de 12 variables de entorno")
     for v in d["env"]:
@@ -548,7 +569,7 @@ def construir_imagen(cliente, conf, carpeta, entrada=None):
         return fallo("La etiqueta de la imagen no es valida.")
 
     app = re.sub(r"[^a-z0-9._\-]", "", str(sol.get("etiqueta_app", cliente)).lower()) or cliente
-    imagen = "paas/%s:%s" % (app, etiqueta)
+    imagen = "paas/%s/%s:%s" % (conf["namespace"], app, etiqueta)
 
     registrar("CONSTRUYENDO  %s -> %s" % (cliente, imagen))
     registrar("   origen: %s (%s, base %s)"

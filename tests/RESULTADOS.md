@@ -1,19 +1,20 @@
 # Pruebas de seguridad: resultados
 
 `tests/test_seguridad.py` describe cada ataque como una prueba que exige el rechazo.
-Se ejecutó el mismo archivo de pruebas contra tres versiones del código
+Se ejecutó el mismo archivo de pruebas contra cuatro versiones del código
 (variable `PAAS_CODIGO`):
 
 | Versión | Qué contiene | Pasan | Fallan | Omitidas |
 |---|---|---|---|---|
-| `e4e1c2e` | Antes de los arreglos | 5 | 26 | 4 |
-| `6c7af02` | Primer arreglo: registro de dominios leyendo el YAML con expresiones regulares | 26 | 5 | 4 |
-| actual | Lectura única, formato estricto y registro sembrado desde el clúster | 31 | 0 | 4 |
+| `e4e1c2e` | Antes de los arreglos | 6 | 32 | 4 |
+| `6c7af02` | Registro de dominios, contexto sin enlaces, `build/` de solo lectura | 27 | 11 | 4 |
+| `e3f728a` | Lectura única del YAML con formato estricto; registro sembrado desde el clúster | 32 | 6 | 4 |
+| actual | Imágenes construidas con el namespace del inquilino | 38 | 0 | 4 |
 
-Las 5 que pasan en todas las versiones son de control: comprueban que el uso
-legítimo sigue funcionando (un nombre libre se guarda, un contexto normal se acepta,
-una solicitud no se construye dos veces, el `values.yaml` que escribe el panel se
-despliega).
+Cada versión cierra lo que la anterior dejaba abierto: las pruebas que fallan en una
+columna y pasan en la siguiente son exactamente las del arreglo de ese commit.
+Las 6 que pasan en todas las versiones son de control: comprueban que el uso
+legítimo sigue funcionando.
 
 Entorno: Windows 11, Python 3.12.10, sin privilegio para crear enlaces simbólicos.
 Docker, minikube, Helm y kubectl están simulados: las pruebas registran qué se les
@@ -21,43 +22,50 @@ habría pedido ejecutar, con qué contexto de construcción y con qué `values.y
 
 ## Detalle por prueba
 
-| Vector | Prueba | e4e1c2e | 6c7af02 | Actual |
-|---|---|---|---|---|
-| 1. Dominios | Panel: no acepta el nombre de otro inquilino | falla | pasa | pasa |
-| 1. Dominios | Panel: no acepta el dominio propio de otro inquilino | falla | pasa | pasa |
-| 1. Dominios | Panel: el editor YAML tampoco lo acepta | falla | pasa | pasa |
-| 1. Dominios | Panel: no acepta el dominio base como propio | falla | pasa | pasa |
-| 1. Dominios | Watcher: rechaza el subdominio de otro inquilino | falla | pasa | pasa |
-| 1. Dominios | Watcher: rechaza la variante en mayúsculas (`Tienda`) | falla | pasa | pasa |
-| 1. Dominios | Watcher: rechaza el dominio propio de otro inquilino | falla | pasa | pasa |
-| 1. Dominios | Watcher: rechaza un dominio base manipulado | falla | pasa | pasa |
-| 1. Dominios | Watcher: el dueño redespliega y queda registrado | error | pasa | pasa |
-| 1. Dominios | Watcher: cambiar de nombre libera el anterior | falla | pasa | pasa |
-| 1. Dominios | Watcher: una clave `appName` repetida no engaña la comprobación | falla | **falla** | pasa |
-| 1. Dominios | Watcher: una clave `appName` anidada no engaña la comprobación | falla | **falla** | pasa |
-| 1. Dominios | Watcher: un tope del plan repetido (`maxReplicas: 99`) no llega a Helm | falla | **falla** | pasa |
-| 1. Dominios | Watcher: un cambio del archivo durante la construcción no llega a Helm | error | **falla** | pasa |
-| 1. Dominios | Watcher: el registro se siembra desde los Ingress del clúster | error | **falla** | pasa |
-| 2. Enlaces | Detección: tar con enlace simbólico a `/etc/shadow` | falla | pasa | pasa |
-| 2. Enlaces | Detección: tar con enlace simbólico relativo | falla | pasa | pasa |
-| 2. Enlaces | Detección: tar con enlace duro | falla | pasa | pasa |
-| 2. Enlaces | Detección: tar con dispositivo de bloques | falla | pasa | pasa |
-| 2. Enlaces | Detección: zip con enlace simbólico | falla | pasa | pasa |
-| 2. Enlaces | Watcher: tar con enlace simbólico | falla | pasa | pasa |
-| 2. Enlaces | Watcher: tar con enlace duro | falla | pasa | pasa |
-| 2. Enlaces | Watcher: zip con enlace simbólico | falla | pasa | pasa |
-| 2. Enlaces | Watcher (Linux): el enlace no llega al contexto | omitida | omitida | omitida |
-| 3. Solicitud | `archivo: ../../../admin/kubeconfig` no llega a docker | falla | pasa | pasa |
-| 3. Solicitud | Etiqueta no válida no llega a docker | falla | pasa | pasa |
-| 3. Solicitud | El watcher no escribe en `build/` | falla | pasa | pasa |
-| 3. Solicitud | (Linux) `solicitud.json` enlazada a un archivo del administrador | omitida | omitida | omitida |
-| 3. Solicitud | (Linux) Dockerfile enlazado a un secreto | omitida | omitida | omitida |
-| 3. Solicitud | (Linux) `solicitud.json` como tubería no bloquea | omitida | omitida | omitida |
-
-Las cinco filas marcadas en `6c7af02` son las que motivaron la segunda corrección:
-el watcher leía el archivo con expresiones regulares y Helm con un analizador YAML,
-y los dos podían ver valores distintos en el mismo archivo. Además Helm volvía a leer
-el archivo del cliente después de la comprobación.
+| Vector | Prueba | e4e1c2e | 6c7af02 | e3f728a | Actual |
+|---|---|---|---|---|---|
+| 1. Dominios | Panel: no acepta el nombre de otro inquilino | falla | pasa | pasa | pasa |
+| 1. Dominios | Panel: no acepta el dominio propio de otro inquilino | falla | pasa | pasa | pasa |
+| 1. Dominios | Panel: el editor YAML tampoco lo acepta | falla | pasa | pasa | pasa |
+| 1. Dominios | Panel: no acepta el dominio base como propio | falla | pasa | pasa | pasa |
+| 1. Dominios | Panel: un nombre libre se guarda (control) | pasa | pasa | pasa | pasa |
+| 1. Dominios | Watcher: rechaza el subdominio de otro inquilino | falla | pasa | pasa | pasa |
+| 1. Dominios | Watcher: rechaza la variante en mayúsculas (`Tienda`) | falla | pasa | pasa | pasa |
+| 1. Dominios | Watcher: rechaza el dominio propio de otro inquilino | falla | pasa | pasa | pasa |
+| 1. Dominios | Watcher: rechaza un dominio base manipulado | falla | pasa | pasa | pasa |
+| 1. Dominios | Watcher: el dueño redespliega y queda registrado | error | pasa | pasa | pasa |
+| 1. Dominios | Watcher: cambiar de nombre libera el anterior | falla | pasa | pasa | pasa |
+| 1b. Lectura del YAML | Watcher: una clave `appName` repetida no engaña la comprobación | falla | falla | pasa | pasa |
+| 1b. Lectura del YAML | Watcher: una clave `appName` anidada no engaña la comprobación | falla | falla | pasa | pasa |
+| 1b. Lectura del YAML | Watcher: un tope repetido (`maxReplicas: 99`) no llega a Helm | falla | falla | pasa | pasa |
+| 1b. Lectura del YAML | Watcher: un cambio del archivo durante la construcción no llega a Helm | error | falla | pasa | pasa |
+| 1b. Lectura del YAML | Watcher: el registro se siembra desde los Ingress del clúster | error | falla | pasa | pasa |
+| 1b. Lectura del YAML | Watcher: el formato del panel se acepta (control) | pasa | pasa | pasa | pasa |
+| 1b. Lectura del YAML | Watcher: un values escrito por `escribir_valores` se despliega (control) | pasa | pasa | pasa | pasa |
+| 1c. Imágenes | Watcher: no usa la imagen construida de otro | falla | falla | falla | pasa |
+| 1c. Imágenes | Watcher: tampoco con prefijo de registro (`docker.io/paas/...`) | falla | falla | falla | pasa |
+| 1c. Imágenes | Watcher: no usa nombres sin inquilino (`paas/tienda`) | falla | falla | falla | pasa |
+| 1c. Imágenes | Watcher: construye como `paas/<namespace>/<app>` | error | falla | falla | pasa |
+| 1c. Imágenes | Watcher: un cliente usa su propia imagen (control) | pasa | pasa | pasa | pasa |
+| 1c. Imágenes | Panel: no acepta la imagen construida de otro | falla | falla | falla | pasa |
+| 1c. Imágenes | Panel: la subida de un Dockerfile queda bajo su inquilino | falla | falla | falla | pasa |
+| 2. Enlaces | Detección: tar con enlace simbólico a `/etc/shadow` | falla | pasa | pasa | pasa |
+| 2. Enlaces | Detección: tar con enlace simbólico relativo | falla | pasa | pasa | pasa |
+| 2. Enlaces | Detección: tar con enlace duro | falla | pasa | pasa | pasa |
+| 2. Enlaces | Detección: tar con dispositivo de bloques | falla | pasa | pasa | pasa |
+| 2. Enlaces | Detección: zip con enlace simbólico | falla | pasa | pasa | pasa |
+| 2. Enlaces | Detección: un contexto normal se acepta (control) | pasa | pasa | pasa | pasa |
+| 2. Enlaces | Watcher: tar con enlace simbólico | falla | pasa | pasa | pasa |
+| 2. Enlaces | Watcher: tar con enlace duro | falla | pasa | pasa | pasa |
+| 2. Enlaces | Watcher: zip con enlace simbólico | falla | pasa | pasa | pasa |
+| 2. Enlaces | Watcher (Linux): el enlace no llega al contexto | omitida | omitida | omitida | omitida |
+| 3. Solicitud | `archivo: ../../../admin/kubeconfig` no llega a docker | falla | pasa | pasa | pasa |
+| 3. Solicitud | Una etiqueta no válida no llega a docker | falla | pasa | pasa | pasa |
+| 3. Solicitud | El watcher no escribe en `build/` | falla | pasa | pasa | pasa |
+| 3. Solicitud | No reconstruye la misma solicitud (control) | pasa | pasa | pasa | pasa |
+| 3. Solicitud | (Linux) `solicitud.json` enlazada a un archivo del administrador | omitida | omitida | omitida | omitida |
+| 3. Solicitud | (Linux) Dockerfile enlazado a un secreto | omitida | omitida | omitida | omitida |
+| 3. Solicitud | (Linux) `solicitud.json` como tubería no bloquea | omitida | omitida | omitida | omitida |
 
 ## Pruebas omitidas en Windows
 

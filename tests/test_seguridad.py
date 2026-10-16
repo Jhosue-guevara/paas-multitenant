@@ -73,15 +73,15 @@ SIN_FIFO = "el sistema no tiene tuberias con nombre (os.mkfifo solo existe en PO
 DOCKERFILE = b"FROM nginx:alpine\nCOPY . /usr/share/nginx/html\n"
 
 
-def values(app="tienda", propio="", base="paas.local", max_rep=2):
+def values(app="tienda", propio="", base="paas.local", max_rep=2, repo="nginx", tag="alpine"):
     return ('appName: "%s"\n'
-            'image:\n  repository: "nginx"\n  tag: "alpine"\n  pullPolicy: IfNotPresent\n\n'
+            'image:\n  repository: "%s"\n  tag: "%s"\n  pullPolicy: IfNotPresent\n\n'
             'replicaCount: 1\n\n'
             'autoscaling:\n  enabled: true\n  minReplicas: 1\n  maxReplicas: %d\n  targetCPU: 70\n\n'
             'env: []\n\ncontainerPort: 80\n\n'
             'dominio:\n  base: "%s"\n  propio: "%s"\n  tls: false\n  emisor: "letsencrypt-prod"\n\n'
             'rateLimit:\n  enabled: true\n  peticionesPorMinuto: 100\n  conexionesSimultaneas: 5\n'
-            % (app, max_rep, base, propio))
+            % (app, repo, tag, max_rep, base, propio))
 
 
 def registro_con(ruta, hosts):
@@ -423,12 +423,68 @@ class ColisionDominiosPanel(unittest.TestCase):
             "csrf": self._csrf(), "seccion_dominio": "1", "dominioPropio": "paas.local"}, self.cookie)
         self.assertNotIn('propio: "paas.local"', self._values_b())
 
+    def test_no_acepta_la_imagen_construida_de_otro(self):
+        self._peticion("POST", "/guardar/imagen", {
+            "csrf": self._csrf(), "modo": "enlace",
+            "repository": "paas/super-selectos/tienda", "tag": "b1"}, self.cookie)
+        self.assertNotIn("paas/super-selectos", self._values_b())
+
+    def test_la_subida_queda_bajo_su_inquilino(self):
+        limite = "----limite-de-prueba"
+        partes = []
+        for nombre, valor in (("csrf", self._csrf()), ("modo", "archivo")):
+            partes.append('--%s\r\nContent-Disposition: form-data; name="%s"\r\n\r\n%s\r\n'
+                          % (limite, nombre, valor))
+        partes.append('--%s\r\nContent-Disposition: form-data; name="contexto"; filename="Dockerfile"\r\n'
+                      'Content-Type: application/octet-stream\r\n\r\n' % limite)
+        cuerpo = "".join(partes).encode() + DOCKERFILE + ("\r\n--%s--\r\n" % limite).encode()
+        c = http.client.HTTPConnection("127.0.0.1", self.puerto, timeout=10)
+        c.request("POST", "/guardar/imagen", cuerpo, {
+            "Content-Type": "multipart/form-data; boundary=%s" % limite, "Cookie": self.cookie})
+        c.getresponse().read()
+        self.assertIn('repository: "paas/almacenes-siman/', self._values_b())
+
     def test_un_nombre_libre_se_guarda(self):
         self._peticion("POST", "/guardar/despliegue", {
             "csrf": self._csrf(), "seccion_escalado": "1", "appName": "siman-nueva",
             "containerPort": "80", "replicaCount": "1", "minReplicas": "1",
             "maxReplicas": "2", "targetCPU": "70", "autoscaling": "on"}, self.cookie)
         self.assertIn('appName: "siman-nueva"', self._values_b())
+
+
+# ============================================================ 1c. imagenes construidas por otro inquilino
+class ImagenesDeOtroInquilino(WatcherBase):
+    """Las imagenes que construye la plataforma son privadas de cada inquilino."""
+
+    def _desplegar_con(self, repo):
+        ruta = self.cliente("almacenes-siman", values(app="siman", repo=repo, tag="b1"))
+        return self.desplegar("almacenes-siman", ruta)[0]
+
+    def test_no_usa_la_imagen_construida_de_otro(self):
+        self._desplegar_con("paas/super-selectos/tienda")
+        self.assertFalse(self.helm_llamado(), "se desplego la imagen privada de otro cliente")
+
+    def test_no_usa_la_imagen_de_otro_con_prefijo_de_registro(self):
+        self._desplegar_con("docker.io/paas/super-selectos/tienda")
+        self.assertFalse(self.helm_llamado(), "docker.io/paas/... es la misma imagen local")
+
+    def test_no_usa_nombres_sin_inquilino(self):
+        self._desplegar_con("paas/tienda")
+        self.assertFalse(self.helm_llamado(), "paas/<app> no indica a que inquilino pertenece")
+
+    def test_usa_su_propia_imagen(self):
+        self.assertTrue(self._desplegar_con("paas/almacenes-siman/siman"))
+
+    def test_construye_bajo_su_inquilino(self):
+        carpeta = os.path.join(self.w.RAIZ, "super-selectos", "build")
+        os.makedirs(carpeta)
+        with open(os.path.join(carpeta, "Dockerfile"), "wb") as fh:
+            fh.write(DOCKERFILE)
+        with open(os.path.join(carpeta, "solicitud.json"), "w", encoding="utf-8") as fh:
+            json.dump({"archivo": "Dockerfile", "etiqueta": "b1", "etiqueta_app": "tienda"}, fh)
+        self.w.construir_imagen("super-selectos", self.w.CLIENTES["super-selectos"], carpeta, {})
+        etiquetas = [c["cmd"][c["cmd"].index("--tag") + 1] for c in self.docker_llamado()]
+        self.assertEqual(etiquetas, ["paas/super-selectos/tienda:b1"])
 
 
 # ============================================================ 2. enlaces en el contexto

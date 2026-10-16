@@ -38,6 +38,23 @@ DOMINIO_BASE = os.environ.get("PAAS_DOMINIO_BASE", "paas.local")
 # de guardar; el watcher vuelve a comprobarlo porque el panel puede evadirse.
 REGISTRO_DOMINIOS = os.environ.get("PAAS_DOMINIOS", "/opt/paas/dominios.json")
 
+
+# Las imagenes que construye la plataforma se cargan en los nodos como
+# paas/<namespace>/<app>:<etiqueta>. Son privadas de cada inquilino: nadie
+# puede desplegar una imagen paas/ que no lleve su propio namespace. Se
+# quita antes el registro por defecto, porque docker.io/paas/... es la misma
+# imagen local que paas/...
+REGISTROS_POR_DEFECTO = ("docker.io/", "index.docker.io/", "registry-1.docker.io/")
+
+
+def imagen_de_otro_inquilino(repositorio, namespace):
+    r = str(repositorio).lower()
+    for registro in REGISTROS_POR_DEFECTO:
+        if r.startswith(registro):
+            r = r[len(registro):]
+            break
+    return (r == "paas" or r.startswith("paas/")) and not r.startswith("paas/%s/" % namespace)
+
 DURACION_SESION = 60 * 30          # 30 minutos
 MAX_INTENTOS = 5                   # por IP antes del bloqueo
 BLOQUEO = 300                      # 5 minutos
@@ -459,6 +476,21 @@ def _leer_registro_dominios():
         return {}
     finally:
         os.close(fd)
+
+
+def recursos_de_otros(d, namespace):
+    """Dominios del registro asignados a otro inquilino e imagenes construidas para otro."""
+    errores = dominios_en_uso_por_otros(d, namespace)
+    repositorio = str(d.get("repository", ""))
+    if imagen_de_otro_inquilino(repositorio, namespace):
+        if repositorio.count("/") == 1:
+            errores.append("Su imagen %s usa el formato anterior, sin cliente. Vuelva a enviar su "
+                           "Dockerfile en la seccion Imagen para reconstruirla como paas/%s/..."
+                           % (repositorio, namespace))
+        else:
+            errores.append("La imagen %s pertenece a otro cliente. Las imagenes que construye la "
+                           "plataforma para usted empiezan por paas/%s/." % (repositorio, namespace))
+    return errores
 
 
 def dominios_en_uso_por_otros(d, namespace):
@@ -1978,7 +2010,7 @@ class Manejador(BaseHTTPRequestHandler):
             texto = form.get("contenido", [""])[0]
             d, errores = validar_yaml_crudo(texto, perfil["plan"])
             if not errores:
-                errores = dominios_en_uso_por_otros(d, perfil["namespace"])
+                errores = recursos_de_otros(d, perfil["namespace"])
             if errores:
                 aviso = _avisos(errores, False)
                 cuerpo = vista_configuracion(perfil, actuales, texto, s["csrf"], editando=True)
@@ -2010,12 +2042,12 @@ class Manejador(BaseHTTPRequestHandler):
                 responder(actuales, (), informe=informe, modo="archivo"); return
             etiqueta_local = "b%s" % datetime.datetime.now().strftime("%Y%m%d%H%M%S")
             app = re.sub(r"[^a-z0-9._\-]", "", str(actuales["appName"]).lower()) or "app"
-            form["repository"] = ["paas/%s" % app]
+            form["repository"] = ["paas/%s/%s" % (perfil["namespace"], app)]
             form["tag"] = [etiqueta_local]
 
         d, errores = validar(form, perfil["plan"], actuales)
         if not errores:
-            errores = dominios_en_uso_por_otros(d, perfil["namespace"])
+            errores = recursos_de_otros(d, perfil["namespace"])
         if errores:
             responder(d, errores, informe=informe, modo=modo); return
         try:
