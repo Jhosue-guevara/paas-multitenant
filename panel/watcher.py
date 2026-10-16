@@ -592,7 +592,7 @@ def _lineas_logicas(texto):
     Une las continuaciones como BuildKit: dentro de una continuacion salta las
     lineas vacias y los comentarios. Devuelve (lineas, directivas, errores).
     """
-    lineas = texto.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    lineas = texto.replace("\r\n", "\n").split("\n")
     directivas, errores, n = {}, [], 0
     while n < len(lineas):
         m = DIRECTIVA.fullmatch(lineas[n])
@@ -670,14 +670,15 @@ def _banderas(tokens):
 
 def referencias_ajenas(texto, namespace):
     """Motivos por los que el Dockerfile no puede construirse para `namespace`."""
-    texto = texto.lstrip("\ufeff")
+    # Un \r solo se admite como parte de \r\n (fin de linea de Windows).
+    texto = texto.lstrip("\ufeff").replace("\r\n", "\n")
     lineas, directivas, errores = _lineas_logicas(texto)
     # Python y Go no coinciden en que es un espacio: fuera de espacio,
     # tabulador y salto de linea no se admite ningun espacio ni caracter de
     # control, para que las dos lecturas no puedan diferir.
     raros = sorted({c for c in texto
                     if (c.isspace() or unicodedata.category(c) in ("Cc", "Zs", "Zl", "Zp", "Cf"))
-                    and c not in " \t\n\r"})
+                    and c not in " \t\n"})
     if raros:
         errores.append("el Dockerfile contiene espacios o caracteres de control no admitidos (%s)"
                        % ", ".join("U+%04X" % ord(c) for c in raros[:6]))

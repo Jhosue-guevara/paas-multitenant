@@ -607,6 +607,14 @@ class DockerfileQueUsaImagenesAjenas(WatcherBase):
         self.assertEqual(self._construir_con(
             "FROM nginx:alpine\nCOPY\u00a0--from=paas/almacenes-siman/siman:b1 /a /a\n"), [])
 
+    def test_retorno_de_carro_suelto(self):
+        """
+        BuildKit separa las lineas solo con \\n. Si el watcher tomara un \\r
+        suelto como salto, la continuacion se tragaria el FROM siguiente.
+        """
+        self.assertEqual(self._construir_con(
+            "FROM nginx:alpine\nRUN echo hola \\\r# x\nFROM paas/almacenes-siman/siman:b1\n"), [])
+
     def test_heredoc_se_rechaza(self):
         """
         Politica preventiva: el cuerpo de un heredoc no son instrucciones para
