@@ -16,6 +16,7 @@ import re
 import sys
 import time
 import json
+import stat
 import shutil
 import hashlib
 import tarfile
@@ -72,8 +73,14 @@ def leer_historial(carpeta):
     conservan entradas con forma de diccionario.
     """
     try:
+        # O_NONBLOCK: si alguien pone una tuberia con ese nombre, abrirla no
+        # bloquea al watcher, que atiende a todos los clientes en serie.
         fd = os.open(os.path.join(carpeta, "historial.json"),
-                     os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+                     os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 512 * 1024:
+            os.close(fd)
+            return []
         with os.fdopen(fd, "r", encoding="utf-8") as fh:
             texto = fh.read(512 * 1024 + 1)
         if len(texto) > 512 * 1024:
