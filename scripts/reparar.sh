@@ -25,5 +25,6 @@ done
 
 sed -i -E "s/server [0-9.]+:30030/server $IP:30030/" /etc/nginx/sites-available/cloud-lab
 sed -i -E "s/server [0-9.]+:30090/server $IP:30090/" /etc/nginx/sites-available/cloud-lab
+sed -i -E "s#proxy_pass http://[0-9.]+:30080#proxy_pass http://$IP:30080#" /etc/nginx/sites-available/cloud-lab
 nginx -t >/dev/null 2>&1 && systemctl restart nginx
 reg "reparacion terminada"
