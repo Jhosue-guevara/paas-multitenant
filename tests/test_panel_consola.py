@@ -111,6 +111,21 @@ class Consola(unittest.TestCase):
                 except OSError:
                     pass
 
+    # ------------------------------------------------------------ barra lateral
+    def test_la_barra_lateral_arranca_plegada_con_un_proyecto(self):
+        _, _, html = self._pedir("GET", self.base_b, cookie=self.cookie_b)
+        self.assertIn('<div class="app plegada">', html)
+        self.assertIn('aria-expanded="false"', html)
+        self.assertIn('aria-label="Desplegar la barra lateral"', html)
+        self.assertIn('href="/proyectos"', html, "Proyectos sigue accesible desde la ruta de navegacion")
+
+    def test_la_eleccion_del_cliente_se_respeta(self):
+        _, _, html = self._pedir("GET", self.base_b, cookie=self.cookie_b + "; paas_lateral=abierta")
+        self.assertIn('<div class="app">', html)
+        self.assertIn('aria-expanded="true"', html)
+        _, _, html = self._pedir("GET", self.base_b, cookie=self.cookie_b + "; paas_lateral=plegada")
+        self.assertIn('<div class="app plegada">', html)
+
     # ------------------------------------------------------------ rutas
     def test_cada_pantalla_tiene_su_ruta(self):
         for sub in ("", "/servicios", "/dominios", "/despliegues", "/monitorizacion", "/origen",

@@ -993,7 +993,7 @@ CSS = r"""
 --ambar-fondo:#fef3c7;--rojo:#b91c1c;--rojo-fondo:#fee2e2;--terminal:#0a0a0a;--terminal-texto:#e5e5e5;
 --terminal-suave:#a3a3a3;--fuente:"Inter",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
 --mono:"Geist Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
---r-tag:9999px;--r-carta:12px;--r-boton:8px;--r-campo:6px;--lateral:248px;--borde-campo:#737373;
+--r-tag:9999px;--r-carta:12px;--r-boton:8px;--r-campo:6px;--lateral:248px;--lateral-plegada:76px;--ancho-max:1720px;--borde-campo:#737373;
 --sombra-menu:rgba(0,0,0,.1) 0 10px 15px -3px,rgba(0,0,0,.1) 0 4px 6px -4px}
 *{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
 [hidden]{display:none!important}
@@ -1039,10 +1039,34 @@ overflow:hidden;text-overflow:ellipsis}
 .cuenta a.salir{display:flex;align-items:center;gap:8px;min-height:36px;padding:6px 8px;border-radius:var(--r-boton);
 color:var(--suave);font-weight:500}
 .cuenta a.salir:hover{background:var(--papel);color:var(--texto);text-decoration:none}
+.lat-cab{display:flex;align-items:center;justify-content:space-between;gap:4px;border-bottom:1px solid var(--borde);
+margin-bottom:4px;padding-bottom:10px}
+.lat-cab .marca{border-bottom:0;margin:0;padding:2px 10px}
+.plegar{display:inline-grid;place-items:center;width:32px;height:32px;flex:none;border:1px solid transparent;
+border-radius:var(--r-boton);background:transparent;color:var(--suave);cursor:pointer}
+.plegar:hover{background:var(--papel);color:var(--texto)}
+.plegar svg{width:16px;height:16px;transition:transform .15s}
+.oculto-lat{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+/* Plegada (solo escritorio): la columna queda en iconos y el contenido gana el ancho. */
+@media (min-width:761px){
+  .app.plegada .lateral{width:var(--lateral-plegada)}
+  .app.plegada .lateral-in{padding:12px 8px;align-items:center}
+  .app.plegada .lat-cab{flex-direction:column;gap:8px;width:100%}
+  .app.plegada .lat-cab .marca{padding:2px 0;font-size:14px}
+  .app.plegada .marca small,.app.plegada .grupo-nav{display:none}
+  .app.plegada .plegar svg{transform:rotate(180deg)}
+  .app.plegada .lateral .nav{width:100%;align-items:center}
+  .app.plegada .lateral .nav a{width:44px;justify-content:center;padding:8px 0}
+  .app.plegada .lateral .nav a span:not(.num),.app.plegada .lateral .nav .num,
+  .app.plegada .cuenta-fila>div,.app.plegada .cuenta a.salir span{position:absolute;width:1px;height:1px;
+    overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+  .app.plegada .cuenta{align-items:center;padding:12px 0 0;width:100%}
+  .app.plegada .cuenta a.salir{width:44px;justify-content:center;padding:6px 0}
+}
 
 .principal{flex:1;min-width:0;padding:12px 24px 56px}
 .encabezado{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap;
-padding:10px 0 20px;max-width:1280px}
+padding:10px 0 20px;max-width:var(--ancho-max)}
 .migas ol{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:6px;font-size:13px;color:var(--suave)}
 .migas li+li::before{content:"/";margin-right:6px;color:var(--tenue)}
 .migas a{color:var(--suave)}
@@ -1053,7 +1077,9 @@ padding:10px 0 20px;max-width:1280px}
 .cambios{display:none;align-items:center;gap:6px;font-size:13px;color:var(--suave)}
 .cambios i{width:7px;height:7px;border-radius:50%;background:var(--ambar)}
 .cambios.visible{display:inline-flex}
-.cuerpo{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:20px;align-items:start;max-width:1280px}
+.cuerpo{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:20px;align-items:start;max-width:var(--ancho-max)}
+/* El contenido usa el ancho disponible; los parrafos largos conservan una medida de lectura. */
+.tarjeta>p,.tarjeta .ayuda,.nota-archivo,.tarjeta .nota{max-width:96ch}
 .cuerpo.sin-lado{grid-template-columns:minmax(0,1fr)}
 .contenido{min-width:0;display:flex;flex-direction:column;gap:16px}
 .lado{position:sticky;top:12px;display:flex;flex-direction:column;gap:12px;min-width:0}
@@ -1136,15 +1162,17 @@ max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* ---------- tarjeta del proyecto ---------- */
 .rotulo{font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--suave)}
-.tp-cab{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.tp-nombre{display:flex;align-items:center;gap:6px;font-size:16px;font-weight:600;margin:6px 0 12px;
-color:var(--texto);overflow-wrap:anywhere}
-.tp-fila{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:13px;
-border-top:1px solid var(--borde);padding-top:10px}
+.tarjeta.tp{padding:10px 14px}
+.tp-cab{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.tp-nombre{display:inline-flex;align-items:center;gap:6px;min-width:0;font-size:15px;font-weight:600;
+color:var(--texto);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tp-fila{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:13px;margin-top:4px}
 .tp-fila span{color:var(--suave)}
 .tp-fila a{display:inline-flex;align-items:center;gap:4px;font-weight:500;min-width:0;overflow-wrap:anywhere}
 .tp-fila a svg{width:13px;height:13px}
-.nav-proyecto{padding:8px}
+.nav-proyecto{padding:6px}
+.nav-proyecto .nav{gap:1px}
+.nav-proyecto .nav a{min-height:36px;padding:6px 10px}
 
 /* ---------- franja de despliegue ---------- */
 .franja{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
@@ -1229,7 +1257,8 @@ input:focus{outline:none;border-color:var(--texto);box-shadow:0 0 0 3px rgba(37,
 input[type=number]{font-variant-numeric:tabular-nums;-moz-appearance:textfield}
 input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
 .campo.invalido input{border-color:var(--rojo)}
-.interruptor{display:inline-flex;align-items:center;gap:10px;margin-bottom:16px;cursor:pointer;min-height:36px}
+.interruptor{display:flex;width:fit-content;max-width:100%;align-items:center;gap:10px;margin-bottom:12px;
+cursor:pointer;min-height:36px}
 .interruptor span{font-weight:500}
 input[role=switch]{-webkit-appearance:none;appearance:none;width:36px;height:20px;margin:0;flex:none;border-radius:9999px;
 background:var(--borde-campo);position:relative;cursor:pointer;transition:background .15s}
@@ -1362,6 +1391,10 @@ letter-spacing:-.01em;margin:0 0 12px;max-width:16ch}
   .nav-proyecto .nav a{white-space:nowrap}
 }
 @media (max-width:760px){
+  .nav-proyecto .nav a{min-height:44px}
+  .tp-nombre,.tp-fila a{min-height:44px}
+  .plegar{display:none}
+  .lat-cab{border-bottom:0;margin:0;padding:0}
   .app{flex-direction:column}
   .lateral{position:static;width:auto;height:auto;padding:8px 8px 0}
   .lateral-in{flex-direction:row;align-items:center;flex-wrap:wrap;gap:4px;padding:6px 8px;border-radius:12px}
@@ -1404,6 +1437,27 @@ function pintar(el,txt){
 """
 
 # Menus <details> de la consola: se cierran con Escape y al hacer clic fuera.
+# La barra lateral se pliega a iconos. El servidor la pinta segun la cookie
+# paas_lateral (sin parpadeo); localStorage es un respaldo por navegador.
+JS_LATERAL = r"""
+(function(){
+'use strict';
+var app=document.querySelector('.app'),b=document.getElementById('plegar');if(!app||!b)return;
+function poner(plegada){
+  app.classList.toggle('plegada',plegada);
+  b.setAttribute('aria-expanded',String(!plegada));
+  var t=plegada?'Desplegar la barra lateral':'Plegar la barra lateral';
+  b.setAttribute('aria-label',t);b.title=t;
+  document.cookie='paas_lateral='+(plegada?'plegada':'abierta')+'; Path=/; Max-Age=31536000; SameSite=Strict';
+  try{localStorage.setItem('paas_lateral',plegada?'plegada':'abierta');}catch(e){}
+}
+if(document.cookie.indexOf('paas_lateral=')<0){
+  try{var v=localStorage.getItem('paas_lateral');if(v)poner(v==='plegada');}catch(e){}
+}
+b.addEventListener('click',function(){poner(!app.classList.contains('plegada'));});
+})();
+"""
+
 JS_MENUS = r"""
 (function(){
 'use strict';
@@ -1688,6 +1742,7 @@ ICONOS = {
     "reloj": '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
     "check": '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
     "abajo": '<path d="m6 9 6 6 6-6"/>',
+    "plegar": '<path d="m14 7-5 5 5 5"/><path d="M19 5v14"/>',
     "flecha": '<path d="M5 12h14M13 6l6 6-6 6"/>',
     "base": '<ellipse cx="12" cy="6" rx="7.5" ry="2.5"/><path d="M4.5 6v12c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5V6"/>'
             '<path d="M4.5 12c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5"/>',
@@ -2318,9 +2373,9 @@ def _tarjeta_proyecto(perfil, d):
     e = html.escape
     historial = leer_historial(perfil)
     clase, texto = estado_servicio(historial, redespliegue_pendiente(perfil))
-    return """<div class="tarjeta">
-  <div class="tp-cab"><span class="rotulo">Proyecto</span><span class="insignia %(clase)s">%(texto)s</span></div>
-  <a class="tp-nombre" href="%(url)s" target="_blank" rel="noopener">%(app)s %(i_externo)s</a>
+    return """<div class="tarjeta tp" aria-label="Proyecto">
+  <div class="tp-cab"><a class="tp-nombre" href="%(url)s" target="_blank" rel="noopener">%(app)s %(i_externo)s</a>
+    <span class="insignia %(clase)s">%(texto)s</span></div>
   <div class="tp-fila"><span>Producción</span>
     <a href="%(url)s" target="_blank" rel="noopener">%(sub)s %(i_externo)s</a></div>
 </div>""" % {"clase": clase, "texto": e(texto), "app": e(str(d["appName"])), "url": e(url_publica(d)),
@@ -2353,18 +2408,22 @@ def _cascara(perfil, d, clave, titulo, cuerpo, aviso="", formulario=None, refres
 %(fuentes)s
 <title>%(titulo)s · %(app)s | PaaS</title><style>%(css)s</style></head><body>
 <a class="saltar" href="#contenido">Saltar al contenido</a>
-<div class="app">
-  <aside class="lateral" aria-label="Navegación principal"><div class="lateral-in">
-    <a class="marca" href="/proyectos">PaaS <small>Consola</small></a>
+<div class="app%(plegada)s">
+  <aside class="lateral" id="lateral" aria-label="Navegación principal"><div class="lateral-in">
+    <div class="lat-cab">
+      <a class="marca" href="/proyectos" title="Proyectos">PaaS <small>Consola</small></a>
+      <button class="plegar" type="button" id="plegar" aria-controls="lateral" aria-expanded="%(expandida)s"
+              aria-label="%(rotulo_plegar)s" title="%(rotulo_plegar)s">%(i_plegar)s</button>
+    </div>
     <p class="grupo-nav">Principal</p>
     <nav class="nav" aria-label="Principal">
-      <a href="/proyectos"%(actual_proyectos)s>%(i_carpeta)s<span>Proyectos</span><span class="num">1</span></a>
+      <a href="/proyectos"%(actual_proyectos)s title="Proyectos">%(i_carpeta)s<span>Proyectos</span><span class="num">1</span></a>
     </nav>
     <div class="cuenta">
       <p class="grupo-nav" style="padding-left:4px">Cuenta</p>
-      <div class="cuenta-fila"><span class="inicial" aria-hidden="true">%(inicial)s</span>
+      <div class="cuenta-fila" title="%(persona)s · %(rol)s"><span class="inicial" aria-hidden="true">%(inicial)s</span>
         <div><b>%(persona)s</b><span>%(rol)s · %(ns)s</span></div></div>
-      <a class="salir" href="/salir">%(i_salir)s<span>Cerrar sesión</span></a>
+      <a class="salir" href="/salir" title="Cerrar sesión">%(i_salir)s<span>Cerrar sesión</span></a>
     </div>
   </div></aside>
   <div class="principal">
@@ -2379,7 +2438,11 @@ def _cascara(perfil, d, clave, titulo, cuerpo, aviso="", formulario=None, refres
   </div>
 </div>
 <script>%(js)s</script></body></html>""" % {
-        "css": CSS + css, "js": JS_COMUN + JS_MENUS + JS + js, "fuentes": FUENTES,
+        "css": CSS + css, "js": JS_COMUN + JS_MENUS + JS_LATERAL + JS + js, "fuentes": FUENTES,
+        "plegada": " plegada" if perfil.get("lateral_plegada") else "",
+        "expandida": "false" if perfil.get("lateral_plegada") else "true",
+        "rotulo_plegar": "Desplegar la barra lateral" if perfil.get("lateral_plegada") else "Plegar la barra lateral",
+        "i_plegar": icono("plegar", 16),
         "refresco": '\n<meta http-equiv="refresh" content="5">' if refrescar else "",
         "titulo": e(titulo), "app": e(str(d["appName"])), "cliente": e(perfil["nombre"]),
         "ns": e(perfil["namespace"]), "inicial": e((perfil.get("nombre_usuario") or perfil["nombre"] or "?")[:1].upper()),
@@ -3491,6 +3554,10 @@ class Manejador(BaseHTTPRequestHandler):
             return None
         d = leer_valores(perfil["archivo"])
         perfil.update(csrf=s["csrf"], base=base_de(d), dominio_base=DOMINIO_BASE)
+        # Con un unico proyecto la barra lateral arranca plegada; la cookie guarda la eleccion.
+        galleta = SimpleCookie(self.headers.get("Cookie", ""))
+        eleccion = galleta["paas_lateral"].value if "paas_lateral" in galleta else ""
+        perfil["lateral_plegada"] = eleccion != "abierta"
         # Los modulos solo pintan contrasenas si el rol puede verlas (no el observador).
         perfil["ver_credenciales"] = puede(perfil, "credenciales")
         if form is not None:
