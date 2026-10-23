@@ -284,6 +284,10 @@ def values_de_previa(w, d, app, imagen, etiqueta):
                       "peticionesPorMinuto": min(RPM_PREVIA, d["rateLimit"]["peticionesPorMinuto"]),
                       "conexionesSimultaneas": min(CONEXIONES_PREVIA, d["rateLimit"]["conexionesSimultaneas"])}
     p["env"] = [v for v in d["env"] if not VARIABLE_DE_BASE.search(v["name"])]
+    # Igual que produccion: el puerto sale del EXPOSE del Dockerfile de la rama.
+    expuesto = w.puerto_de_imagen("%s:%s" % (imagen, etiqueta)) if hasattr(w, "puerto_de_imagen") else None
+    if expuesto:
+        p["containerPort"] = expuesto
     return w.generar_values(p, bases=[], recursos=RECURSOS)
 
 

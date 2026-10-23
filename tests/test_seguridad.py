@@ -152,6 +152,9 @@ class WatcherBase(unittest.TestCase):
         self.almacen = set()
         self.minikube_falla = False
         self.rmi_falla = False
+        # Nodos simulados: imagenes que llegaron de verdad con minikube image load.
+        self.en_nodos = set()
+        self.carga_silenciosa_falla = False
         self.w.subprocess.run = self._ejecutar
 
     def tearDown(self):
@@ -200,7 +203,18 @@ class WatcherBase(unittest.TestCase):
         if "image" in cmd and "load" in cmd:
             llamada["almacen"] = set(self.almacen)
             self.llamadas.append(llamada)
-            return self._resultado(1, error="minikube no responde") if self.minikube_falla else self._resultado()
+            if self.minikube_falla:
+                return self._resultado(1, error="minikube no responde")
+            if not self.carga_silenciosa_falla:
+                self.en_nodos.add(cmd[-1])
+            return self._resultado()
+        if len(cmd) > 2 and cmd[1:3] == ["node", "list"]:
+            self.llamadas.append(llamada)
+            return self._resultado(salida="minikube\t192.168.49.2\nminikube-m02\t192.168.49.3\n")
+        if "crictl" in cmd and "inspecti" in cmd:
+            self.llamadas.append(llamada)
+            ref = cmd[-1][len("docker.io/"):] if cmd[-1].startswith("docker.io/") else cmd[-1]
+            return self._resultado(0 if ref in self.en_nodos else 1)
         if cmd[0] == "helm":
             llamada["values_ruta"] = cmd[cmd.index("--values") + 1]
             with open(llamada["values_ruta"], encoding="utf-8") as fh:

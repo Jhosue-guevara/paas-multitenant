@@ -56,6 +56,8 @@ INTERVALO = int(os.environ.get("PAAS_INTERVALO", "10"))
 DOMINIO_BASE = os.environ.get("PAAS_DOMINIO_BASE", "paas.local")
 REGISTRO_DOMINIOS = os.environ.get("PAAS_DOMINIOS", "/opt/paas/dominios.json")
 CONSTRUCCIONES = os.environ.get("PAAS_CONSTRUCCIONES", "/opt/paas/construcciones.json")
+# Puerto que declara el EXPOSE del Dockerfile de cada imagen construida.
+PUERTOS = os.environ.get("PAAS_PUERTOS", "/opt/paas/puertos.json")
 SEGURO_DOMINIO = re.compile(r"^[a-z0-9]([a-z0-9.\-]{0,61}[a-z0-9])?$")
 # Las mismas reglas que el panel (panel.py)
 SEGURO_NOMBRE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._\-]{0,62}$")
@@ -538,7 +540,10 @@ def generar_values(d, bases=None, recursos=None, env_secretos=None, volumen=None
          "image:",
          "  repository: %s" % j(d["image"]["repository"]),
          "  tag: %s" % j(d["image"]["tag"]),
-         "  pullPolicy: %s" % d["image"]["pullPolicy"],
+         # Las imagenes de la plataforma solo existen en los nodos: con Never un nodo
+         # sin ella falla a la vista y nunca se pide docker.io/paas/... a Docker Hub.
+         "  pullPolicy: %s" % ("Never" if es_imagen_de_la_plataforma(d["image"]["repository"])
+                               else d["image"]["pullPolicy"]),
          "replicaCount: %d" % d["replicaCount"],
          "autoscaling:",
          "  enabled: %s" % ("true" if a["enabled"] else "false"),
@@ -1052,6 +1057,76 @@ def construir_imagen(cliente, conf, carpeta, entrada=None):
         shutil.rmtree(temporal, ignore_errors=True)
 
 
+def puerto_expuesto(texto_dockerfile):
+    """Primer puerto TCP del EXPOSE de la ultima etapa, o None si no declara uno fijo."""
+    lineas = _lineas_logicas(texto_dockerfile)[0]
+    puerto = None
+    for linea in lineas:
+        partes = str(linea).split()
+        if not partes:
+            continue
+        instruccion = partes[0].upper()
+        if instruccion == "FROM":
+            puerto = None
+        elif instruccion == "EXPOSE" and puerto is None:
+            for valor in partes[1:]:
+                m = re.fullmatch(r"(\d{1,5})(/tcp)?", valor, re.I)
+                if m and 1 <= int(m.group(1)) <= 65535:
+                    puerto = int(m.group(1))
+                    break
+    return puerto
+
+
+def guardar_puerto(imagen, puerto):
+    datos = leer_json(PUERTOS) or {}
+    datos = {k: v for k, v in datos.items() if isinstance(v, int)} if isinstance(datos, dict) else {}
+    datos[imagen] = puerto
+    if len(datos) > 300:                              # solo las imagenes recientes
+        datos = dict(list(datos.items())[-300:])
+    try:
+        escribir_json_admin(PUERTOS, datos)
+    except Exception as err:
+        registrar("No se pudo guardar el puerto de %s: %s" % (imagen, err))
+
+
+def puerto_de_imagen(imagen):
+    datos = leer_json(PUERTOS)
+    valor = datos.get(imagen) if isinstance(datos, dict) else None
+    return valor if isinstance(valor, int) and 1 <= valor <= 65535 else None
+
+
+def nodos_minikube():
+    """Nombres de los nodos del cluster, o None si minikube no responde."""
+    try:
+        r = subprocess.run([MINIKUBE, "node", "list"], capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        return None
+    if r.returncode != 0:
+        return None
+    nodos = [linea.split()[0] for linea in (r.stdout or "").splitlines() if linea.strip()]
+    return [n for n in nodos if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]{0,62}", n)] or None
+
+
+def nodos_sin_imagen(imagen):
+    """Nodos donde containerd no tiene la imagen ([] si esta en todos), o None si no se pudo consultar."""
+    nodos = nodos_minikube()
+    if nodos is None:
+        return None
+    primero = imagen.split("/")[0]
+    referencia = imagen if ("/" in imagen and ("." in primero or ":" in primero)) else "docker.io/" + imagen
+    faltan = []
+    for nodo in nodos:
+        try:
+            r = subprocess.run([MINIKUBE, "ssh", "-n", nodo, "--", "sudo", "crictl", "inspecti", "-q", referencia],
+                               capture_output=True, text=True, timeout=60)
+            presente = r.returncode == 0
+        except subprocess.TimeoutExpired:
+            presente = False
+        if not presente:
+            faltan.append(nodo)
+    return faltan
+
+
 def construir_desde_contexto(cliente, conf, contexto, imagen, fallo):
     """
     Revisa el Dockerfile, construye la imagen y la carga en el cluster. La usan
@@ -1092,23 +1167,42 @@ def construir_desde_contexto(cliente, conf, contexto, imagen, fallo):
             return fallo("La construccion de la imagen fallo.", detalle)
         registrar("   imagen construida")
 
-        # El cluster usa containerd, no el docker del anfitrion:
-        # hay que inyectar la imagen en los nodos.
-        cargar = [MINIKUBE, "image", "load", imagen]
-        try:
-            r2 = subprocess.run(cargar, capture_output=True, text=True, timeout=300)
-        except subprocess.TimeoutExpired:
-            registrar("ERROR  %s -> la carga en el cluster excedio el tiempo" % cliente)
-            return fallo("La carga de la imagen en el cluster excedio el tiempo.")
-        if r2.returncode != 0:
-            registrar("ERROR  %s -> no se pudo cargar la imagen: %s"
-                      % (cliente, (r2.stderr or "").strip()[:120]))
-            return fallo("No se pudo cargar la imagen en el cluster.",
-                         (r2.stderr or "").strip().splitlines())
-        registrar("   imagen cargada en los nodos del cluster")
+        # El cluster usa containerd, no el docker del anfitrion: hay que inyectar
+        # la imagen en los nodos y COMPROBAR que llego a todos. minikube image
+        # load puede terminar con 0 sin haber cargado nada (otro perfil, un nodo
+        # caido): sin esta comprobacion el pod quedaria en ImagePullBackOff.
+        faltan, salida = None, []
+        for intento in (1, 2):
+            cargar = [MINIKUBE, "image", "load", "--overwrite=true", imagen]
+            try:
+                r2 = subprocess.run(cargar, capture_output=True, text=True, timeout=300)
+            except subprocess.TimeoutExpired:
+                registrar("ERROR  %s -> la carga en el cluster excedio el tiempo" % cliente)
+                return fallo("La carga de la imagen en el cluster excedio el tiempo.")
+            salida = ((r2.stdout or "") + "\n" + (r2.stderr or "")).strip().splitlines()
+            if r2.returncode != 0:
+                registrar("ERROR  %s -> no se pudo cargar la imagen: %s" % (cliente, (r2.stderr or "").strip()[:120]))
+                return fallo("No se pudo cargar la imagen en el cluster.", salida)
+            faltan = nodos_sin_imagen(imagen)
+            if faltan == []:
+                break
+            registrar("AVISO  %s -> intento %d: la imagen no esta en %s" % (
+                cliente, intento, ", ".join(faltan) if faltan else "ningun nodo consultable"))
+        if faltan is None:
+            return fallo("No se pudo comprobar en los nodos que la imagen se cargo: minikube no lista los "
+                         "nodos para el usuario del servicio de despliegue.", salida)
+        if faltan:
+            registrar("ERROR  %s -> la imagen %s no llego a: %s" % (cliente, imagen, ", ".join(faltan)))
+            return fallo("La imagen no llego a todos los nodos del cluster (falta en %s); no se despliega. "
+                         "Salida de minikube image load:" % ", ".join(faltan), salida)
+        registrar("   imagen comprobada en los nodos del cluster")
+        puerto = puerto_expuesto(texto_dockerfile)
+        if puerto:
+            guardar_puerto(imagen, puerto)
         return True
     finally:
         # Salga bien o mal la construccion o la carga, la imagen no se queda.
+        # Esto corre despues de la comprobacion en los nodos, nunca antes.
         if not vaciar_almacen():
             registrar("ERROR  %s -> la imagen %s no se pudo retirar del almacen" % (cliente, imagen))
 
@@ -1953,6 +2047,16 @@ def desplegar(cliente, conf, ruta, entrada=None, forzar=False):
             return False
         if resultado is True:
             entrada["origen"] = "Imagen construida desde su Dockerfile"
+
+    # Imagen construida por la plataforma: el puerto lo dice el EXPOSE de su
+    # Dockerfile. Si en General figura otro, la sonda de salud fallaria y el pod
+    # entraria en ciclo de reinicios sin que el motivo quedara claro.
+    expuesto = puerto_de_imagen("%s:%s" % (d["image"]["repository"], d["image"]["tag"]))
+    if expuesto and expuesto != d["containerPort"]:
+        entrada["nota"] = ("Se uso el puerto %d del EXPOSE del Dockerfile; en General figura %d."
+                           % (expuesto, d["containerPort"]))
+        registrar("   puerto %d tomado del EXPOSE (en General: %d)" % (expuesto, d["containerPort"]))
+        d["containerPort"] = expuesto
 
     # Helm recibe el archivo generado por el watcher, en su propio /tmp
     # (PrivateTmp), nunca la ruta del cliente: lo que se comprobo es lo que

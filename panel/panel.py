@@ -1210,6 +1210,7 @@ padding:1px 6px}
 .desp-l2 .dato{display:inline-flex;align-items:center;gap:4px}
 .desp-l2 svg{width:13px;height:13px}
 .desp-motivo{margin-top:6px;font-size:13px;color:var(--rojo)}
+.desp-nota{margin-top:6px;font-size:13px;color:var(--suave)}
 .desp-der{display:flex;align-items:center;gap:12px}
 .sha{font-family:var(--mono);font-size:12.5px;color:var(--suave)}
 
@@ -2671,6 +2672,8 @@ def _fila_despliegue(perfil, d, historial, i):
     if x.get("usuario"):
         l2.append('<span class="dato">por %s</span>' % e(str(x["usuario"])[:64]))
     motivo = ('<div class="desp-motivo">%s</div>' % e(str(x["motivo"]))) if x.get("motivo") else ""
+    if x.get("nota"):
+        motivo += '<div class="desp-nota">%s</div>' % e(str(x["nota"])[:200])
     der = ['<span class="sha" title="Commit">%s</span>' % e(str(x["commit"]))] if x.get("commit") else []
     if es_revertible(historial, i) and puede(perfil, "modificar"):
         der.append('<a class="btn btn-linea btn-chico" href="%s/revertir">%s Revertir</a>'
