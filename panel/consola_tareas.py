@@ -13,6 +13,7 @@ de otro inquilino llegan a leer un archivo ajeno.
 """
 
 import os
+import sys
 import re
 import json
 import html
@@ -57,7 +58,9 @@ def _leer(ruta, maximo):
         fd = os.open(ruta, banderas)
     except FileNotFoundError:
         return None
-    except OSError:
+    except OSError as err:
+        # El cliente ve un mensaje general; el motivo real queda en la bitacora.
+        print("[consola_tareas] %s: %s" % (ruta, err.strerror or err), file=sys.stderr, flush=True)
         raise ErrorLectura("No se pudo leer el estado de las tareas.")
     try:
         info = os.fstat(fd)

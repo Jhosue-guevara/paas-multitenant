@@ -12,6 +12,7 @@ y debe existir en el estado de ESE namespace antes de pedir nada.
 """
 
 import os
+import sys
 import re
 import json
 import html
@@ -56,7 +57,9 @@ def _leer(ruta, maximo=1024 * 1024):
         fd = os.open(ruta, banderas)
     except FileNotFoundError:
         return None
-    except OSError:
+    except OSError as err:
+        # El cliente ve un mensaje general; el motivo real queda en la bitacora.
+        print("[consola_previas] %s: %s" % (ruta, err.strerror or err), file=sys.stderr, flush=True)
         raise ErrorLectura("No se pudo leer el estado de las vistas previas.")
     try:
         info = os.fstat(fd)

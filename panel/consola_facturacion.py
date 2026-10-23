@@ -11,6 +11,7 @@ El namespace sale solo del perfil de la sesion y el periodo se valida con
 """
 
 import os
+import sys
 import re
 import json
 import html
@@ -69,7 +70,9 @@ def listar_facturas(ns):
         nombres = os.listdir(carpeta)
     except FileNotFoundError:
         return []
-    except OSError:
+    except OSError as err:
+        # El cliente ve un mensaje general; el motivo real queda en la bitacora.
+        print("[consola_facturacion] %s: %s" % (carpeta, err.strerror or err), file=sys.stderr, flush=True)
         raise ErrorLectura("No se pudieron leer las facturas.")
     facturas = []
     for nombre in sorted(nombres, reverse=True):

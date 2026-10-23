@@ -9,6 +9,7 @@ el pod, y el servicio comprueba que ese pod sea de esta aplicacion.
 """
 
 import os
+import sys
 import re
 import json
 import html
@@ -46,8 +47,9 @@ def conectar(peticion):
     try:
         s.connect(SOCKET)
         s.sendall((json.dumps(peticion) + "\n").encode("utf-8"))
-    except OSError:
+    except OSError as err:
         s.close()
+        print("[registros] no se pudo conectar a %s: %s" % (SOCKET, err.strerror or err), file=sys.stderr, flush=True)
         raise ErrorLectura("El servicio de registros no está disponible en este momento.")
     s.settimeout(PING if peticion.get("seguir") else 30)
 

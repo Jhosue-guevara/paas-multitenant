@@ -24,6 +24,7 @@ secretKeyRef; nunca en el values.
 """
 
 import os
+import sys
 import re
 import json
 import stat
@@ -83,7 +84,11 @@ def leer_regular(ruta, maximo):
 def leer_json(ruta, maximo=256 * 1024):
     try:
         return json.loads(leer_regular(ruta, maximo).decode("utf-8"))
-    except (OSError, ValueError, UnicodeDecodeError):
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, UnicodeDecodeError) as err:
+        # Un archivo que existe pero no se puede leer no es lo mismo que uno que falta.
+        print("[catalogo] %s: %s" % (ruta, getattr(err, "strerror", None) or err), file=sys.stderr, flush=True)
         return None
 
 

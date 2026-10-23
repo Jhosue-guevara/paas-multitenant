@@ -8,6 +8,7 @@ nunca pasa por aqui: vive solo en un Secret del namespace paas-plataforma.
 """
 
 import os
+import sys
 import re
 import json
 import stat
@@ -58,7 +59,9 @@ def _leer_json(ruta, maximo=64 * 1024):
         fd = os.open(ruta, banderas)
     except FileNotFoundError:
         return None
-    except OSError:
+    except OSError as err:
+        # El cliente ve un mensaje general; el motivo real queda en la bitacora.
+        print("[consola_llaves] %s: %s" % (ruta, err.strerror or err), file=sys.stderr, flush=True)
         raise ErrorLectura("No se pudo leer la llave de despliegue.")
     try:
         info = os.fstat(fd)
