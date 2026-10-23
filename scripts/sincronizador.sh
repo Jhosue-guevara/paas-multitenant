@@ -69,6 +69,18 @@ reaccionar() { echo "$CAMBIADOS" | grep -q "^$1"; }
 # ---------- 3. Aplicar segun lo que cambio ----------
 HUBO_ALGO=0
 
+# Primero las unidades de systemd: los reinicios de abajo deben arrancar los
+# servicios ya con su unidad nueva (grupos, variables, permisos).
+if reaccionar "systemd/"; then
+  registrar "Actualizando unidades de systemd"
+  cp systemd/*.service systemd/*.timer /etc/systemd/system/ 2>/dev/null
+  systemctl daemon-reload
+  registrar "   unidades recargadas"
+  # Los timers nuevos se activan a mano una vez (ver README): el
+  # sincronizador no enciende servicios que el administrador no pidio.
+  HUBO_ALGO=1
+fi
+
 # Componentes del panel (paas-cliente): el nucleo, las pantallas consola_*.py,
 # las imagenes de la portada y los modulos de solo lectura que esas pantallas
 # importan (facturacion, tareas, deteccion de lenguaje, llaves).
@@ -181,15 +193,6 @@ if reaccionar "manifiestos/"; then
   HUBO_ALGO=1
 fi
 
-if reaccionar "systemd/"; then
-  registrar "Actualizando unidades de systemd"
-  cp systemd/*.service systemd/*.timer /etc/systemd/system/ 2>/dev/null
-  systemctl daemon-reload
-  registrar "   unidades recargadas"
-  # Los timers nuevos se activan a mano una vez (ver README): el
-  # sincronizador no enciende servicios que el administrador no pidio.
-  HUBO_ALGO=1
-fi
 
 if [ "$HUBO_ALGO" -eq 0 ]; then
   registrar "Los cambios no afectan a ningun componente desplegado"

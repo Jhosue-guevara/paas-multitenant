@@ -502,7 +502,9 @@ class BasesJsonInvalido(WatcherBase):
             self.w.leer_regular = original
         self.assertIsNone(d)
         self.assertIn("Permission denied", motivo)
-        self.assertIn("chmod 644", motivo)
+        self.assertIn("paas-edicion", motivo)
+        self.assertIn("acceso", motivo)
+        self.assertNotIn("no es JSON", motivo)
 
     def test_el_aviso_no_se_repite_en_cada_vuelta(self):
         avisos = []
@@ -527,6 +529,6 @@ class PermisosDeLosArchivosDelPanel(unittest.TestCase):
             open(archivo, "w").close()
             b._escribir_deseadas({"archivo": archivo}, [])
             modo = os.stat(os.path.join(tmp, "bases.json")).st_mode & 0o777
-            self.assertEqual(modo, 0o644, oct(modo))
+            self.assertEqual(modo, 0o640, oct(modo))
         finally:
             shutil.rmtree(tmp, ignore_errors=True)

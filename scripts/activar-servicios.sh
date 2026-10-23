@@ -41,6 +41,9 @@ id paas-lectura >/dev/null 2>&1 || useradd -r -M -d /opt/paas-lectura -s /usr/sb
 id -nG paas-lectura | grep -qw paas-lectura || usermod -aG paas-lectura paas-lectura
 # El panel habla con el servicio de registros por su socket.
 id -nG paas-cliente | grep -qw paas-registros || usermod -aG paas-registros paas-cliente
+# El watcher y los servicios (paas-admin) leen lo que el panel deja en la carpeta
+# de cada cliente (bases.json, tareas.json, ...), escrito con grupo paas-edicion.
+id -nG paas-admin | grep -qw paas-edicion || usermod -aG paas-edicion paas-admin
 ok "usuario paas-lectura, grupos paas-lectura y paas-registros; paas-cliente en paas-registros"
 
 # ---------- 3. Carpetas de estado y servicio de registros ----------
@@ -84,10 +87,16 @@ ok "modulos del panel, imagenes e iconos, y servicios del administrador"
 
 # Archivos que el panel dejo con 600 (mkstemp) antes de corregirlo: el watcher y
 # los servicios no podian leerlos y los daban por invalidos.
-for f in bases.json apps.json tareas.json previas.json revertir.json dockerfile-aprobado.json          llave-solicitud.json llave-comprobar.json; do
-  find /opt/paas/clientes -mindepth 2 -maxdepth 2 -name "$f" -perm 600 -exec chmod 644 {} + 2>/dev/null
+# Carpetas de los clientes: el panel (grupo paas-edicion) crea archivos nuevos en
+# ellas y el setgid hace que hereden el grupo, que el watcher puede leer.
+for d in /opt/paas/clientes/*/; do
+  [ -d "$d" ] || continue
+  chgrp paas-edicion "$d" && chmod 2770 "$d"
 done
-ok "archivos del panel legibles para el watcher"
+for f in bases.json apps.json tareas.json previas.json revertir.json dockerfile-aprobado.json          llave-solicitud.json llave-comprobar.json; do
+  find /opt/paas/clientes -mindepth 2 -maxdepth 2 -name "$f" -exec chgrp paas-edicion {} + -exec chmod 640 {} + 2>/dev/null
+done
+ok "carpetas de clientes 2770 paas-edicion; archivos del panel 640 legibles para el watcher"
 
 # ---------- 4. cert-manager y manifiestos ----------
 paso "cert-manager"

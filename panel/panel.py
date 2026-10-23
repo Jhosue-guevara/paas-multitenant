@@ -4287,10 +4287,10 @@ class Manejador(BaseHTTPRequestHandler):
                   "solicitado": datetime.datetime.now().isoformat(timespec="seconds")}
         import tempfile
         fd, tmp = tempfile.mkstemp(prefix=".revertir-", suffix=".json", dir=carpeta)
-        # mkstemp crea el archivo con 600: el watcher y los servicios (paas-admin)
-        # no podrian leerlo y lo darian por invalido.
+        # mkstemp crea el archivo con 600. Con 640 lo leen el watcher y los servicios
+        # (paas-admin, miembro de paas-edicion); el grupo lo hereda de la carpeta 2770.
         if hasattr(os, "fchmod"):
-            os.fchmod(fd, 0o644)
+            os.fchmod(fd, 0o640)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 json.dump(pedido, fh)

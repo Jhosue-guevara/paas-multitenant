@@ -194,6 +194,13 @@ def escribir_json_admin(ruta, datos, modo=0o644):
     try:
         if hasattr(os, "fchmod"):
             os.fchmod(fd, modo)
+        if hasattr(os, "fchown"):
+            # El archivo toma el grupo de su carpeta (por ejemplo paas-cliente en
+            # /opt/paas/bases): con 640 el panel lo lee aunque la carpeta no tenga setgid.
+            try:
+                os.fchown(fd, -1, os.stat(carpeta).st_gid)
+            except OSError:
+                pass
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(datos, fh, indent=2, ensure_ascii=False)
         os.replace(tmp, ruta)
@@ -1537,8 +1544,11 @@ def diagnosticar_bases_deseadas(carpeta):
     try:
         crudo = leer_regular(ruta, 16 * 1024)
     except ValueError as err:
-        return None, ("no se pudo leer (%s). El panel lo escribe con permisos 644; si quedo con 600 "
-                      "u otro dueño, corrija con: chmod 644 %s" % (err, ruta))
+        # Ilegible no es lo mismo que invalido: el contenido puede estar bien.
+        return None, ("no se pudo leer (%s). El contenido no se reviso: es un problema de acceso. "
+                      "El watcher corre como paas-admin, que debe pertenecer al grupo paas-edicion, y el "
+                      "archivo debe tener permiso de lectura para ese grupo (640). Ver "
+                      "scripts/activar-servicios.sh" % err)
     try:
         datos = json.loads(crudo.decode("utf-8"))
     except (ValueError, UnicodeDecodeError) as err:
@@ -1593,7 +1603,7 @@ def _avisar_bases(cliente, motivo):
     if previo and previo[0] == motivo and time.time() - previo[1] < REPETIR_AVISO:
         return
     _avisos_bases[cliente] = (motivo, time.time())
-    registrar("AVISO  %s -> bases.json %s. No se cambia ninguna base hasta que se corrija." % (cliente, motivo))
+    registrar("AVISO  %s -> bases.json: %s. No se cambia ninguna base hasta que se corrija." % (cliente, motivo))
 
 
 def _carpeta_bases(ns):
