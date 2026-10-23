@@ -62,7 +62,7 @@ done
 # que ya existia con otro grupo se corrige aqui.
 for d in bases tareas catalogo-estado; do
   install -d -o paas-admin -g paas-cliente -m 2750 "/opt/paas/$d"
-  chgrp -R paas-cliente "/opt/paas/$d"
+  chgrp -R -h -P paas-cliente "/opt/paas/$d"
   find "/opt/paas/$d" -type d -exec chmod 2750 {} +
 done
 ok "/opt/paas-lectura, las carpetas de estado y las definiciones del catalogo"
@@ -89,12 +89,17 @@ ok "modulos del panel, imagenes e iconos, y servicios del administrador"
 # los servicios no podian leerlos y los daban por invalidos.
 # Carpetas de los clientes: el panel (grupo paas-edicion) crea archivos nuevos en
 # ellas y el setgid hace que hereden el grupo, que el watcher puede leer.
+# Corre como root sobre carpetas donde escribe el panel: nunca se siguen enlaces
+# (un enlace plantado haria que root cambiara permisos de un archivo del sistema).
 for d in /opt/paas/clientes/*/; do
+  d="${d%/}"
+  [ -L "$d" ] && continue
   [ -d "$d" ] || continue
-  chgrp paas-edicion "$d" && chmod 2770 "$d"
+  chgrp -h paas-edicion "$d" && chmod 2770 "$d"
 done
 for f in bases.json apps.json tareas.json previas.json revertir.json dockerfile-aprobado.json          llave-solicitud.json llave-comprobar.json; do
-  find /opt/paas/clientes -mindepth 2 -maxdepth 2 -name "$f" -exec chgrp paas-edicion {} + -exec chmod 640 {} + 2>/dev/null
+  find /opt/paas/clientes -mindepth 2 -maxdepth 2 -type f -name "$f" \
+    -exec chgrp -h paas-edicion {} + -exec chmod 640 {} + 2>/dev/null
 done
 ok "carpetas de clientes 2770 paas-edicion; archivos del panel 640 legibles para el watcher"
 
