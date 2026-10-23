@@ -466,3 +466,67 @@ class EstadoIlegibleDelPanel(unittest.TestCase):
         html, bitacora = self._vista()
         self.assertIn("No se pudo leer el estado de las bases", html)
         self.assertIn("Permission denied", bitacora)
+
+
+class BasesJsonInvalido(WatcherBase):
+    """El watcher dice que encontro y que esperaba, y no repite el aviso en cada vuelta."""
+
+    def _bases_json(self, contenido):
+        carpeta = os.path.join(self.w.RAIZ, "almacenes-siman")
+        os.makedirs(carpeta, exist_ok=True)
+        with open(os.path.join(carpeta, "bases.json"), "w", encoding="utf-8") as fh:
+            fh.write(contenido)
+        return carpeta
+
+    def test_motivos_concretos(self):
+        casos = [("{", "no es JSON valido"),
+                 ('{"otra": 1}', 'falta la lista "bases"'),
+                 ('{"bases": [{"nombre": "inv", "motor": "oracle"}]}', "motor 'oracle'"),
+                 ('{"bases": [{"nombre": "Inv", "motor": "postgresql"}]}', "nombre 'Inv'"),
+                 ('{"bases": [{"nombre": "inv", "motor": "postgresql", "prefijo": "db"}]}', "prefijo 'db'")]
+        for contenido, esperado in casos:
+            d, motivo = self.w.diagnosticar_bases_deseadas(self._bases_json(contenido))
+            self.assertIsNone(d)
+            self.assertIn(esperado, motivo, contenido)
+
+    def test_archivo_ilegible_explica_como_corregirlo(self):
+        carpeta = self._bases_json('{"bases": []}')
+        original = self.w.leer_regular
+
+        def sin_permiso(ruta, maximo):
+            raise ValueError("no se pudo abrir bases.json (Permission denied)")
+        self.w.leer_regular = sin_permiso
+        try:
+            d, motivo = self.w.diagnosticar_bases_deseadas(carpeta)
+        finally:
+            self.w.leer_regular = original
+        self.assertIsNone(d)
+        self.assertIn("Permission denied", motivo)
+        self.assertIn("chmod 644", motivo)
+
+    def test_el_aviso_no_se_repite_en_cada_vuelta(self):
+        avisos = []
+        self.w.registrar = avisos.append
+        self.w._avisos_bases.clear()
+        carpeta = self._bases_json("{")
+        for _ in range(5):
+            self.w.reconciliar_bases("almacenes-siman", self.w.CLIENTES["almacenes-siman"], carpeta)
+        self.assertEqual(len([a for a in avisos if "bases.json" in a]), 1, avisos)
+        self._bases_json('{"bases": []}')
+        self.w.reconciliar_bases("almacenes-siman", self.w.CLIENTES["almacenes-siman"], carpeta)
+        self.assertTrue(any("vuelve a ser valido" in a for a in avisos), avisos)
+
+
+@unittest.skipUnless(hasattr(os, "fchmod"), "os.fchmod solo existe en POSIX (Linux)")
+class PermisosDeLosArchivosDelPanel(unittest.TestCase):
+    def test_bases_json_queda_legible_para_el_watcher(self):
+        b = cargar("consola_bases")
+        tmp = tempfile.mkdtemp(prefix="paas-permisos-")
+        try:
+            archivo = os.path.join(tmp, "values.yaml")
+            open(archivo, "w").close()
+            b._escribir_deseadas({"archivo": archivo}, [])
+            modo = os.stat(os.path.join(tmp, "bases.json")).st_mode & 0o777
+            self.assertEqual(modo, 0o644, oct(modo))
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)

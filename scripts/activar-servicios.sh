@@ -82,6 +82,13 @@ for f in watcher.py previas.py facturacion.py alertas.py tareas.py deteccion_len
 done
 ok "modulos del panel, imagenes e iconos, y servicios del administrador"
 
+# Archivos que el panel dejo con 600 (mkstemp) antes de corregirlo: el watcher y
+# los servicios no podian leerlos y los daban por invalidos.
+for f in bases.json apps.json tareas.json previas.json revertir.json dockerfile-aprobado.json          llave-solicitud.json llave-comprobar.json; do
+  find /opt/paas/clientes -mindepth 2 -maxdepth 2 -name "$f" -perm 600 -exec chmod 644 {} + 2>/dev/null
+done
+ok "archivos del panel legibles para el watcher"
+
 # ---------- 4. cert-manager y manifiestos ----------
 paso "cert-manager"
 if $KC get crd certificates.cert-manager.io >/dev/null 2>&1; then

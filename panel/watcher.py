@@ -1525,35 +1525,75 @@ MOTORES = {
 }
 
 
-def leer_bases_deseadas(carpeta):
+def diagnosticar_bases_deseadas(carpeta):
     """
-    Devuelve {nombre: {"motor", "prefijo"}} o None si bases.json no es valido.
+    (deseadas, motivo): {nombre: {"motor", "prefijo"}} y None, o None y el motivo
+    concreto por el que bases.json no se acepta (que se encontro y que se esperaba).
     Con None no se toca nada: un archivo roto no debe borrar bases.
     """
     ruta = os.path.join(carpeta, "bases.json")
     if not os.path.lexists(ruta):
-        return {}
-    datos = leer_json(ruta, 16 * 1024)
+        return {}, None
+    try:
+        crudo = leer_regular(ruta, 16 * 1024)
+    except ValueError as err:
+        return None, ("no se pudo leer (%s). El panel lo escribe con permisos 644; si quedo con 600 "
+                      "u otro dueño, corrija con: chmod 644 %s" % (err, ruta))
+    try:
+        datos = json.loads(crudo.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError) as err:
+        return None, "no es JSON valido (%s); se esperaba {\"bases\": [...]}" % str(err)[:80]
     lista = datos.get("bases") if isinstance(datos, dict) else None
-    if not isinstance(lista, list) or len(lista) > MAX_BASES:
-        return None
+    if not isinstance(lista, list):
+        return None, "falta la lista \"bases\"; se esperaba {\"bases\": [{\"nombre\", \"motor\", \"prefijo\"}]}"
+    if len(lista) > MAX_BASES:
+        return None, "pide %d bases; el maximo es %d" % (len(lista), MAX_BASES)
     deseadas, prefijos = {}, set()
-    for b in lista:
+    for i, b in enumerate(lista, 1):
         if not isinstance(b, dict):
-            return None
+            return None, "la entrada %d no es un objeto" % i
         nombre, motor, prefijo = b.get("nombre"), b.get("motor"), b.get("prefijo", "DB")
         persistencia = b.get("persistencia", True)
-        if (not isinstance(nombre, str) or not NOMBRE_BASE.match(nombre) or motor not in MOTORES
-                or not isinstance(prefijo, str) or not PREFIJO_BASE.match(prefijo)
-                or not isinstance(persistencia, bool)
-                or nombre in deseadas or prefijo in prefijos):
-            return None
+        if not isinstance(nombre, str) or not NOMBRE_BASE.match(nombre):
+            return None, "la entrada %d tiene el nombre %r; se esperan minusculas, numeros y guion (3 a 22)" % (
+                i, str(nombre)[:40])
+        if motor not in MOTORES:
+            return None, "la base %s tiene el motor %r; se esperaba %s" % (
+                nombre, str(motor)[:20], ", ".join(sorted(MOTORES)))
+        if not isinstance(prefijo, str) or not PREFIJO_BASE.match(prefijo):
+            return None, "la base %s tiene el prefijo %r; se esperan mayusculas, numeros y guion bajo" % (
+                nombre, str(prefijo)[:30])
+        if not isinstance(persistencia, bool):
+            return None, "la base %s tiene persistencia %r; se esperaba true o false" % (nombre, persistencia)
+        if nombre in deseadas:
+            return None, "la base %s esta repetida" % nombre
+        if prefijo in prefijos:
+            return None, "el prefijo %s se repite en dos bases" % prefijo
         deseadas[nombre] = {"motor": motor, "prefijo": prefijo}
         if motor == "redis":
             # Solo Redis puede ir sin volumen: PostgreSQL y MySQL siempre persisten.
             deseadas[nombre]["persistencia"] = persistencia
         prefijos.add(prefijo)
-    return deseadas
+    return deseadas, None
+
+
+def leer_bases_deseadas(carpeta):
+    """{nombre: {...}} o None si bases.json no es valido (ver diagnosticar_bases_deseadas)."""
+    return diagnosticar_bases_deseadas(carpeta)[0]
+
+
+# Un mismo aviso de bases.json invalido se anota una vez, y de nuevo solo si
+# cambia el motivo o pasaron 10 minutos: el bucle corre cada pocos segundos.
+_avisos_bases = {}
+REPETIR_AVISO = 600
+
+
+def _avisar_bases(cliente, motivo):
+    previo = _avisos_bases.get(cliente)
+    if previo and previo[0] == motivo and time.time() - previo[1] < REPETIR_AVISO:
+        return
+    _avisos_bases[cliente] = (motivo, time.time())
+    registrar("AVISO  %s -> bases.json %s. No se cambia ninguna base hasta que se corrija." % (cliente, motivo))
 
 
 def _carpeta_bases(ns):
@@ -1760,11 +1800,14 @@ def reconciliar_bases(cliente, conf, carpeta):
     cambian las variables de la aplicacion (para anotarlos en el historial).
     """
     ns = conf["namespace"]
-    deseadas = leer_bases_deseadas(carpeta)
+    deseadas, motivo = diagnosticar_bases_deseadas(carpeta)
     bases = leer_estado_bases(ns)
     if deseadas is None:
-        registrar("AVISO  %s -> bases.json no es valido; no se cambia ninguna base" % cliente)
+        _avisar_bases(cliente, motivo)
         return []
+    if cliente in _avisos_bases:
+        registrar("OK  %s -> bases.json vuelve a ser valido" % cliente)
+        del _avisos_bases[cliente]
     if not deseadas and not bases:
         return []
     antes = json.dumps(bases, sort_keys=True)

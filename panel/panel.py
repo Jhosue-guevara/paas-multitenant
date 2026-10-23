@@ -4287,9 +4287,15 @@ class Manejador(BaseHTTPRequestHandler):
                   "solicitado": datetime.datetime.now().isoformat(timespec="seconds")}
         import tempfile
         fd, tmp = tempfile.mkstemp(prefix=".revertir-", suffix=".json", dir=carpeta)
+        # mkstemp crea el archivo con 600: el watcher y los servicios (paas-admin)
+        # no podrian leerlo y lo darian por invalido.
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o644)
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 json.dump(pedido, fh)
+                fh.flush()
+                os.fsync(fh.fileno())
             os.replace(tmp, os.path.join(carpeta, "revertir.json"))
         except Exception as err:
             try:

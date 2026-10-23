@@ -100,9 +100,15 @@ def _escribir(perfil, nombre, datos):
     """Escritura atomica en la carpeta del cliente de la sesion."""
     carpeta = _carpeta(perfil)
     fd, tmp = tempfile.mkstemp(prefix=".tareas-", suffix=".json", dir=carpeta)
+    # mkstemp crea el archivo con 600: el watcher y los servicios (paas-admin)
+    # no podrian leerlo y lo darian por invalido.
+    if hasattr(os, "fchmod"):
+        os.fchmod(fd, 0o644)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(datos, fh, indent=2, ensure_ascii=False)
+            fh.flush()
+            os.fsync(fh.fileno())
         os.replace(tmp, os.path.join(carpeta, nombre))
         tmp = None
     finally:
