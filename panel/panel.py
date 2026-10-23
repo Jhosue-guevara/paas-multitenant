@@ -254,8 +254,8 @@ ROLES = {"propietario": "Propietario", "desarrollador": "Desarrollador", "observ
 # Unico punto donde se decide que puede hacer cada rol. El router consulta esta
 # tabla en cada peticion; el menu solo oculta lo que el servidor ya niega.
 CAPACIDADES = {
-    "propietario": {"ver", "modificar", "consola", "facturacion", "miembros"},
-    "desarrollador": {"ver", "modificar", "consola"},
+    "propietario": {"ver", "modificar", "consola", "facturacion", "miembros", "credenciales"},
+    "desarrollador": {"ver", "modificar", "consola", "credenciales"},
     "observador": {"ver"},
 }
 CADUCIDAD_INVITACION = int(os.environ.get("PAAS_INVITACION_DIAS", "7")) * 86400
@@ -3491,6 +3491,8 @@ class Manejador(BaseHTTPRequestHandler):
             return None
         d = leer_valores(perfil["archivo"])
         perfil.update(csrf=s["csrf"], base=base_de(d), dominio_base=DOMINIO_BASE)
+        # Los modulos solo pintan contrasenas si el rol puede verlas (no el observador).
+        perfil["ver_credenciales"] = puede(perfil, "credenciales")
         if form is not None:
             # Toda peticion que modifica pasa por aqui: el rol se comprueba en
             # este unico punto, y queda anotado quien la hizo.

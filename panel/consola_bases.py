@@ -360,7 +360,10 @@ def vista_base(perfil, d, nombre, errores=None):
         filas_cred = "".join('<dt>%s</dt><dd><code>%s</code></dd>' % (e(k), e(str(cred.get(k, ""))))
                              for k in ("HOST", "PORT", "NAME", "USER"))
         secreto = ""
-        if cred.get("PASSWORD"):
+        if not perfil.get("ver_credenciales", True):
+            secreto = ('<dt>PASSWORD</dt><dd>Su rol no permite ver la contraseña. '
+                       'Pídasela al propietario del proyecto.</dd>')
+        elif cred.get("PASSWORD"):
             secreto = """<dt>PASSWORD</dt><dd class="bd-secreto">
   <input type="password" readonly value="%s" id="bd-clave" aria-label="Contraseña">
   <button type="button" class="btn btn-linea btn-chico" data-bd-mostrar="bd-clave" aria-pressed="false">Mostrar</button>

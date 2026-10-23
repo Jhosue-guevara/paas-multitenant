@@ -389,7 +389,9 @@ def vista_apps(perfil, d, consulta, errores=None):
         url = ('<a href="https://%s" target="_blank" rel="noopener">%s</a>' % (e(host), e(host))
                if estado == "activa" else "<code>%s</code>" % e(host))
         cred_html = ""
-        if estado == "activa":
+        if estado == "activa" and not perfil.get("ver_credenciales", True):
+            cred_html = '<p class="cat-nota">Su rol no permite ver las credenciales de esta aplicación.</p>'
+        elif estado == "activa":
             for j, c in enumerate(credenciales(ns, f["nombre"])):
                 ident = "cat-cred-%d-%d" % (i, j)
                 cred_html += ('<div class="cat-secreto"><span>%s</span><input type="password" readonly value="%s" '

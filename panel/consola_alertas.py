@@ -226,7 +226,8 @@ def ajustes_alertas(perfil, errores=None, guardado=False, form=None):
         '<span class="pista">Cada aviso lleva la cabecera <code>X-PaaS-Firma: sha256=&lt;HMAC-SHA256 del cuerpo&gt;</code>. '
         'Calcúlela con este secreto para comprobar que el aviso viene de la plataforma.</span>'
         '<label class="alr-regenerar"><input type="checkbox" name="regenerar" value="1"> Generar un secreto nuevo al guardar</label></div>'
-        % (e(secreto), "•" * 24)) if secreto else (
+        % (e(secreto), "•" * 24)) if secreto and perfil.get("ver_credenciales", True) else (
+        '<p class="pista">Su rol no permite ver el secreto de firma.</p>') if secreto else (
         '<p class="pista">El secreto de firma se genera al guardar por primera vez.</p>')
     prueba_deshabilitada = "" if (conf["webhook"] or (conf["correo"] and SMTP_HOST)) else " disabled"
     return """<section class="tarjeta alr-ajustes" id="alertas" aria-labelledby="alr-titulo">
