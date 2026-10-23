@@ -54,6 +54,24 @@ for d in bases tareas; do
 done
 ok "/opt/paas-lectura, las carpetas de estado y las definiciones del catalogo"
 
+# ---------- 3b. Todos los componentes, no solo los que cambiaron ----------
+# Si una sincronizacion quedo a medias (por ejemplo, la que actualizo al propio
+# sincronizador), esto deja el panel y los servicios completos.
+paso "Componentes del panel y del administrador"
+for f in panel.py deteccion.py facturacion.py tareas.py deteccion_lenguaje.py llaves.py marcas.py catalogo.py          $(cd panel && ls consola_*.py); do
+  [ -f "panel/$f" ] && install -o paas-cliente -g paas-cliente -m 750 "panel/$f" "/var/lib/paas-web/$f"
+done
+(cd panel && find estatico -type d) | while read -r dir; do
+  install -d -o paas-cliente -g paas-cliente -m 750 "/var/lib/paas-web/$dir"
+done
+(cd panel && find estatico -type f) | while read -r f; do
+  install -o paas-cliente -g paas-cliente -m 640 "panel/$f" "/var/lib/paas-web/$f"
+done
+for f in watcher.py previas.py facturacion.py alertas.py tareas.py deteccion_lenguaje.py llaves.py catalogo.py marcas.py; do
+  [ -f "panel/$f" ] && install -o paas-admin -g paas-admin -m 750 "panel/$f" "/opt/paas/$f"
+done
+ok "modulos del panel, imagenes e iconos, y servicios del administrador"
+
 # ---------- 4. cert-manager y manifiestos ----------
 paso "cert-manager"
 if $KC get crd certificates.cert-manager.io >/dev/null 2>&1; then
@@ -125,6 +143,7 @@ for t in paas-facturacion paas-alertas paas-tareas paas-llaves paas-sync; do
   systemctl is-active --quiet "$t.timer" && ok "$t.timer activo" || falla "$t.timer no esta activo"
 done
 [ -S /run/paas-registros/registros.sock ] && ok "socket de registros" || falla "no existe /run/paas-registros/registros.sock"
+curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8088/estatico/laboratorio.jpg | grep -q 200   && ok "el panel sirve las imagenes de la portada" || falla "el panel no sirve /estatico/laboratorio.jpg"
 $KC get clusterissuer paas-autofirmado -o jsonpath='{.status.conditions[0].status}' 2>/dev/null | grep -q True \
   && ok "ClusterIssuer paas-autofirmado listo" || aviso "ClusterIssuer paas-autofirmado todavia no esta listo"
 

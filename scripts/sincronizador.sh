@@ -29,25 +29,38 @@ registrar() {
 
 cd "$REPO" 2>/dev/null || { registrar "ERROR: no existe $REPO"; exit 1; }
 
-# ---------- 1. Consultar el repositorio ----------
-ANTES=$(git rev-parse HEAD 2>/dev/null)
-git fetch --quiet origin "$RAMA" 2>>"$BITACORA" || { registrar "ERROR: no se pudo consultar origin"; exit 1; }
-DESPUES=$(git rev-parse "origin/$RAMA" 2>/dev/null)
+if [ -n "${PAAS_SYNC_ANTES:-}" ]; then
+  # Segunda pasada: la primera ya trajo los cambios y este es el script nuevo.
+  ANTES="$PAAS_SYNC_ANTES"
+  DESPUES=$(git rev-parse HEAD 2>/dev/null)
+else
+  # ---------- 1. Consultar el repositorio ----------
+  ANTES=$(git rev-parse HEAD 2>/dev/null)
+  git fetch --quiet origin "$RAMA" 2>>"$BITACORA" || { registrar "ERROR: no se pudo consultar origin"; exit 1; }
+  DESPUES=$(git rev-parse "origin/$RAMA" 2>/dev/null)
 
-if [ "$ANTES" = "$DESPUES" ]; then
-  exit 0                      # sin novedades, salida silenciosa
-fi
+  if [ "$ANTES" = "$DESPUES" ]; then
+    exit 0                      # sin novedades, salida silenciosa
+  fi
 
-registrar "============================================================"
-registrar "Cambios detectados: ${ANTES:0:7} -> ${DESPUES:0:7}"
-git log --oneline "$ANTES..$DESPUES" 2>/dev/null | while read -r l; do registrar "   $l"; done
+  registrar "============================================================"
+  registrar "Cambios detectados: ${ANTES:0:7} -> ${DESPUES:0:7}"
+  git log --oneline "$ANTES..$DESPUES" 2>/dev/null | while read -r l; do registrar "   $l"; done
 
-# ---------- 2. Traer los cambios ----------
-# reset --hard evita conflictos si alguien edito en el servidor:
-# la verdad vive en el repositorio, no en la maquina.
-if ! git reset --hard "origin/$RAMA" --quiet 2>>"$BITACORA"; then
-  registrar "ERROR: no se pudo actualizar el arbol de trabajo"
-  exit 1
+  # ---------- 2. Traer los cambios ----------
+  # reset --hard evita conflictos si alguien edito en el servidor:
+  # la verdad vive en el repositorio, no en la maquina.
+  if ! git reset --hard "origin/$RAMA" --quiet 2>>"$BITACORA"; then
+    registrar "ERROR: no se pudo actualizar el arbol de trabajo"
+    exit 1
+  fi
+
+  # Si cambio este mismo script, bash sigue ejecutando la copia vieja que ya
+  # tenia abierta. Se relanza el nuevo para que aplique los cambios con su logica.
+  if git diff --name-only "$ANTES" "$DESPUES" 2>/dev/null | grep -qx "scripts/sincronizador.sh"; then
+    registrar "   el sincronizador cambio: se relanza la version nueva"
+    PAAS_SYNC_ANTES="$ANTES" exec bash "$REPO/scripts/sincronizador.sh"
+  fi
 fi
 
 CAMBIADOS=$(git diff --name-only "$ANTES" "$DESPUES" 2>/dev/null)
