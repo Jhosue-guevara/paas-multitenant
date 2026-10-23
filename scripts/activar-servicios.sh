@@ -34,10 +34,14 @@ done
 # ---------- 2. Usuarios y grupos ----------
 paso "Usuarios y grupos"
 getent group paas-registros >/dev/null || groupadd paas-registros
+# Grupo propio de paas-lectura: kubeconfig-lectura.sh instala su carpeta y su
+# kubeconfig como paas-lectura:paas-lectura.
+getent group paas-lectura >/dev/null || groupadd -r paas-lectura
 id paas-lectura >/dev/null 2>&1 || useradd -r -M -d /opt/paas-lectura -s /usr/sbin/nologin -g paas-registros paas-lectura
+id -nG paas-lectura | grep -qw paas-lectura || usermod -aG paas-lectura paas-lectura
 # El panel habla con el servicio de registros por su socket.
 id -nG paas-cliente | grep -qw paas-registros || usermod -aG paas-registros paas-cliente
-ok "paas-lectura y paas-registros; paas-cliente en paas-registros"
+ok "usuario paas-lectura, grupos paas-lectura y paas-registros; paas-cliente en paas-registros"
 
 # ---------- 3. Carpetas de estado y servicio de registros ----------
 paso "Carpetas"

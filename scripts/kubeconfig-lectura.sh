@@ -71,13 +71,22 @@ puede() {
   sudo -u paas-lectura "$KUBECTL" --kubeconfig "$DESTINO" auth can-i "$@" 2>/dev/null || true
 }
 FALLOS=0
+# Cada linea dice que se espera y que respondio el cluster. "ok" significa que
+# la respuesta es la esperada: PERMITIDO en lo que el servicio necesita y
+# DENEGADO en lo que no. Una respuesta vacia (kubectl no pudo preguntar) es
+# FALLO, nunca se toma como denegado.
 esperar() {   # esperar <si|no> <descripcion> <args de can-i...>
   local quiero="$1" texto="$2"; shift 2
   local hay; hay=$(puede "$@")
-  if { [ "$quiero" = si ] && [ "$hay" = yes ]; } || { [ "$quiero" = no ] && [ "$hay" != yes ]; }; then
-    echo "   ok     $texto"
+  local dice="sin respuesta"
+  [ "$hay" = yes ] && dice="PERMITIDO"
+  [ "$hay" = no ] && dice="DENEGADO"
+  if { [ "$quiero" = si ] && [ "$hay" = yes ]; } || { [ "$quiero" = no ] && [ "$hay" = no ]; }; then
+    printf '   ok     %-9s %s\n' "$dice" "$texto"
   else
-    echo "   FALLO  $texto (respuesta: ${hay:-sin respuesta})"; FALLOS=1
+    printf '   FALLO  %-9s %s (se esperaba %s)\n' "$dice" "$texto" \
+      "$([ "$quiero" = si ] && echo PERMITIDO || echo DENEGADO)"
+    FALLOS=1
   fi
 }
 esperar si "leer registros en almacenes-siman"   get pods --subresource=log -n almacenes-siman
