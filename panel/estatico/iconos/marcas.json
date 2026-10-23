@@ -1,0 +1,98 @@
+{
+ "adminer": {
+  "titulo": "Adminer",
+  "color": "#34567C"
+ },
+ "coder": {
+  "titulo": "Coder",
+  "color": "#090B0B"
+ },
+ "django": {
+  "titulo": "Django",
+  "color": "#092E20"
+ },
+ "express": {
+  "titulo": "Express",
+  "color": "#0A0A0A"
+ },
+ "flask": {
+  "titulo": "Flask",
+  "color": "#3BABC3"
+ },
+ "githubactions": {
+  "titulo": "GitHub Actions",
+  "color": "#2088FF"
+ },
+ "go": {
+  "titulo": "Go",
+  "color": "#00ADD8"
+ },
+ "html5": {
+  "titulo": "HTML5",
+  "color": "#E34F26"
+ },
+ "laravel": {
+  "titulo": "Laravel",
+  "color": "#FF2D20"
+ },
+ "mariadb": {
+  "titulo": "MariaDB",
+  "color": "#003545"
+ },
+ "mysql": {
+  "titulo": "MySQL",
+  "color": "#4479A1"
+ },
+ "nextdotjs": {
+  "titulo": "Next.js",
+  "color": "#000000"
+ },
+ "nodedotjs": {
+  "titulo": "Node.js",
+  "color": "#5FA04E"
+ },
+ "php": {
+  "titulo": "PHP",
+  "color": "#777BB4"
+ },
+ "postgresql": {
+  "titulo": "PostgreSQL",
+  "color": "#4169E1"
+ },
+ "python": {
+  "titulo": "Python",
+  "color": "#3776AB"
+ },
+ "react": {
+  "titulo": "React",
+  "color": "#61DAFB"
+ },
+ "redis": {
+  "titulo": "Redis",
+  "color": "#FF4438"
+ },
+ "ruby": {
+  "titulo": "Ruby",
+  "color": "#CC342D"
+ },
+ "rubyonrails": {
+  "titulo": "Ruby on Rails",
+  "color": "#D30001"
+ },
+ "symfony": {
+  "titulo": "Symfony",
+  "color": "#000000"
+ },
+ "uptimekuma": {
+  "titulo": "Uptime Kuma",
+  "color": "#5CDD8B"
+ },
+ "vite": {
+  "titulo": "Vite",
+  "color": "#9135FF"
+ },
+ "wordpress": {
+  "titulo": "WordPress",
+  "color": "#21759B"
+ }
+}

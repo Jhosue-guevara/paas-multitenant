@@ -1,45 +1,14 @@
-# Dos inquilinos con tecnologias distintas: un sitio web y una base de datos.
+# Recursos fuera del chart. La aplicacion de super-selectos (tienda-selectos) la
+# gestiona el chart; aqui solo quedan su volumen anterior y la base de Simán.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata: {name: contenido-web, namespace: super-selectos}
 spec:
   accessModes: [ReadWriteOnce]
   resources: {requests: {storage: 1Gi}}
----
-apiVersion: apps/v1
-kind: Deployment
-metadata: {name: sitio-super-selectos, namespace: super-selectos}
-spec:
-  replicas: 2
-  selector: {matchLabels: {app: web-selectos}}
-  template:
-    metadata: {labels: {app: web-selectos}}
-    spec:
-      containers:
-        - name: nginx
-          image: nginx:alpine
-          ports: [{containerPort: 80}]
-          volumeMounts:
-            - {name: datos, mountPath: /usr/share/nginx/html/archivos}
-      volumes:
-        - name: datos
-          persistentVolumeClaim: {claimName: contenido-web}
----
-apiVersion: v1
-kind: Service
-metadata: {name: web-selectos, namespace: super-selectos}
-spec:
-  selector: {app: web-selectos}
-  ports: [{port: 80, targetPort: 80}]
----
-apiVersion: v1
-kind: Secret
-metadata: {name: postgres-cred, namespace: almacenes-siman}
-type: Opaque
-stringData:
-  POSTGRES_PASSWORD: "CAMBIAR_ESTA_CLAVE"
-  POSTGRES_USER: "siman"
-  POSTGRES_DB: "inventario"
+# El Secret postgres-cred ya no se versiona: el repositorio es publico. Se crea
+# en el servidor con una contrasena aleatoria (ver README, "Contraseña de la base de Simán").
+# Las bases nuevas las gestiona el aprovisionamiento (Bases de datos en la consola).
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim

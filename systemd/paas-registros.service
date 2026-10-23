@@ -1,0 +1,47 @@
+[Unit]
+Description=Servicio de registros y consola del PaaS (permisos acotados)
+After=network-online.target minikube.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+# paas-lectura solo tiene el kubeconfig de la cuenta de solo lectura
+# (manifiestos/05-lectura-registros.yaml). El grupo paas-registros es el que
+# puede conectarse al socket; paas-cliente (el panel) es miembro de ese grupo.
+User=paas-lectura
+Group=paas-registros
+Environment=KUBECONFIG=/opt/paas-lectura/kubeconfig
+Environment=PAAS_KUBECTL=/usr/local/bin/kubectl
+Environment=PAAS_REGISTROS_SOCKET=/run/paas-registros/registros.sock
+Environment=PAAS_INQUILINOS=super-selectos,almacenes-siman
+Environment=PAAS_INGRESS_NS=ingress-nginx
+Environment=PAAS_INGRESS_SELECTOR=app.kubernetes.io/component=controller
+# Consola web: cierre tras 10 minutos sin entrada (el panel aplica el mismo tope).
+Environment=PAAS_CONSOLA_INACTIVIDAD=600
+# kubectl guarda su cache de descubrimiento en $HOME/.kube: va al /tmp privado.
+Environment=HOME=/tmp
+ExecStart=/usr/bin/python3 /opt/paas-lectura/registros.py
+Restart=on-failure
+RestartSec=5
+
+# /run/paas-registros lo crea systemd con duenio paas-lectura:paas-registros
+# y modo 750: solo el grupo puede atravesarlo y llegar al socket (660).
+RuntimeDirectory=paas-registros
+RuntimeDirectoryMode=0750
+UMask=0007
+
+# Endurecimiento: no escribe en ningun sitio salvo su directorio de /run
+# (que RuntimeDirectory ya deja escribible) y su /tmp privado.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# La consola usa un pty (/dev/ptmx): no activar PrivateDevices.
+
+[Install]
+WantedBy=multi-user.target

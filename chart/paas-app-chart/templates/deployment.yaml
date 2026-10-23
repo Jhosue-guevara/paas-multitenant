@@ -9,6 +9,11 @@ spec:
   {{- if not .Values.autoscaling.enabled }}
   replicas: {{ .Values.replicaCount }}
   {{- end }}
+  {{- if .Values.volumen.ruta }}
+  {{- /* Un volumen ReadWriteOnce no se comparte entre el pod viejo y el nuevo. */}}
+  strategy:
+    type: Recreate
+  {{- end }}
   selector:
     matchLabels:
       app: {{ .Values.appName }}
@@ -17,13 +22,70 @@ spec:
       labels:
         app: {{ .Values.appName }}
     spec:
+      {{- if .Values.volumen.fsGroup }}
+      securityContext:
+        fsGroup: {{ .Values.volumen.fsGroup }}
+      {{- end }}
       containers:
         - name: {{ .Values.appName }}
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           ports:
             - containerPort: {{ .Values.containerPort }}
-          {{- if .Values.env }}
+          {{- /* Solo las vistas previas fijan recursos (minimos); produccion usa los
+                 valores por defecto del LimitRange del namespace. */}}
+          {{- with .Values.recursos }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- $puertoSalud := .Values.salud.puerto | default .Values.containerPort }}
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.salud.ruta | default "/" | quote }}
+              port: {{ $puertoSalud }}
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.salud.ruta | default "/" | quote }}
+              port: {{ $puertoSalud }}
+            initialDelaySeconds: 30
+            periodSeconds: 15
+            timeoutSeconds: 3
+            failureThreshold: 5
+          {{- /* Las credenciales de las bases administradas llegan por secretKeyRef:
+                 el values solo trae el nombre del Secret y el prefijo, nunca la contrasena. */}}
+          {{- if or .Values.env .Values.basesDeDatos .Values.envSecretos }}
           env:
-            {{- toYaml .Values.env | nindent 12 }}
+            {{- with .Values.env }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+            {{- /* Aplicaciones del catalogo: secretos generados y datos de su base, por referencia. */}}
+            {{- range .Values.envSecretos }}
+            - name: {{ .nombre | quote }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .secreto | quote }}
+                  key: {{ .clave | quote }}
+            {{- end }}
+            {{- range $base := .Values.basesDeDatos }}
+            {{- range $clave := list "HOST" "PORT" "NAME" "USER" "PASSWORD" "URL" }}
+            - name: {{ printf "%s_%s" $base.prefijo $clave | quote }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $base.secreto | quote }}
+                  key: {{ $clave | quote }}
+            {{- end }}
+            {{- end }}
+          {{- end }}
+          {{- if .Values.volumen.ruta }}
+          volumeMounts:
+            - name: datos
+              mountPath: {{ .Values.volumen.ruta | quote }}
+      volumes:
+        - name: datos
+          persistentVolumeClaim:
+            claimName: {{ printf "%s-datos" .Values.appName }}
           {{- end }}

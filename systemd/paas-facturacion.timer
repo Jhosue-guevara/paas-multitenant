@@ -1,0 +1,13 @@
+[Unit]
+Description=Registra el uso de los inquilinos cada hora y cierra los meses
+
+[Timer]
+# Pasados unos minutos de cada hora, para que Prometheus ya tenga la hora completa.
+OnCalendar=*-*-* *:05:00
+RandomizedDelaySec=120
+# Si el servidor estuvo apagado, corre al arrancar; el relleno de 48 horas
+# recupera lo que Prometheus aun conserve.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

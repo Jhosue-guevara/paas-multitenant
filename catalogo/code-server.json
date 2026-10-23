@@ -1,0 +1,39 @@
+{
+  "id": "code-server",
+  "nombre": "code-server",
+  "categoria": "herramientas",
+  "icono": "coder",
+  "descripcion": "Editor de codigo en el navegador, con terminal y extensiones.",
+  "imagen": "codercom/code-server:4.93.1",
+  "puerto": 8080,
+  "salud": "/healthz",
+  "env": [
+    {
+      "nombre": "PASSWORD",
+      "generar": "secreto"
+    }
+  ],
+  "volumen": {
+    "ruta": "/home/coder",
+    "tamano": "2Gi",
+    "fsGroup": 1000
+  },
+  "base": null,
+  "recursos": {
+    "requests": {
+      "cpu": "100m",
+      "memory": "256Mi"
+    },
+    "limits": {
+      "cpu": "500m",
+      "memory": "768Mi"
+    }
+  },
+  "mostrar": [
+    {
+      "etiqueta": "Contraseña",
+      "variable": "PASSWORD"
+    }
+  ],
+  "notas": "Sus archivos viven en el volumen y se conservan entre reinicios."
+}

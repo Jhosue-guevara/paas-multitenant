@@ -1,0 +1,24 @@
+[Unit]
+Description=Registro horario de uso y cierre de facturas del PaaS
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=paas-admin
+Group=paas-admin
+Environment=HOME=/opt/paas
+Environment=PAAS_FACTURACION=/opt/paas/facturacion
+# La misma direccion de Prometheus que el panel. scripts/reparar.sh deja el
+# NodePort actual de minikube en un override de paas-panel; aqui basta la de
+# Nginx, porque las consultas son de horas ya cerradas.
+Environment=PAAS_PROMETHEUS=http://192.168.85.132:9090
+ExecStart=/usr/bin/python3 /opt/paas/facturacion.py
+# Las carpetas quedan 755 y los archivos 644 para que el panel los lea.
+UMask=0022
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt/paas/facturacion

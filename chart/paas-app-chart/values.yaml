@@ -36,6 +36,33 @@ dominio:
   tls: false
   emisor: "paas-autofirmado"
 
+# --- Comprobacion de salud --------------------------------
+# readinessProbe: decide si el pod recibe trafico. Mientras falle, el Service no
+#   le manda peticiones y helm --atomic no da el despliegue por bueno.
+# livenessProbe: decide si el contenedor sigue vivo. Si falla varias veces
+#   seguidas, Kubernetes lo reinicia; por eso espera mas y tolera mas fallos.
+# puerto 0 = el puerto de la aplicacion (containerPort).
+salud:
+  ruta: "/"
+  puerto: 0
+
+# --- Bases de datos administradas -------------------------
+# Las llena el servicio de despliegue con las bases disponibles del inquilino:
+# [{secreto: "db-<nombre>", prefijo: "DB"}]. El cliente no la escribe.
+basesDeDatos: []
+
+# --- Aplicaciones del catalogo (los llena solo la plataforma) --------
+# envSecretos: variables tomadas de un Secret por referencia
+#              [{nombre, secreto, clave}]; nunca el valor en el values.
+# volumen:     {ruta, tamano, fsGroup}: un PVC propio montado en la ruta.
+envSecretos: []
+volumen: {}
+
+# --- Recursos del contenedor -------------------------------
+# Vacio en produccion: aplican los valores por defecto del LimitRange del
+# namespace. Las vistas previas de los pull requests lo llenan con el minimo.
+recursos: {}
+
 rateLimit:
   enabled: true
   peticionesPorMinuto: 600

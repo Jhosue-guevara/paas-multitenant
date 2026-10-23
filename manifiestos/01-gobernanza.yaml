@@ -30,10 +30,12 @@ spec:
     requests.memory: 1Gi
     limits.cpu: "2"
     limits.memory: 2Gi
-    requests.storage: 3Gi
-    persistentvolumeclaims: "2"
+    # Admite las 2 bases administradas del plan (1 PVC de 1Gi y 1 Service cada una)
+    # ademas de lo que ya usa: datos-postgres (2Gi), bd-siman y el Service de la app.
+    requests.storage: 4Gi
+    persistentvolumeclaims: "3"
     pods: "8"
-    services: "3"
+    services: "4"
 ---
 apiVersion: v1
 kind: LimitRange

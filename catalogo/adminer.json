@@ -1,0 +1,24 @@
+{
+  "id": "adminer",
+  "nombre": "Adminer",
+  "categoria": "bases-de-datos",
+  "icono": "adminer",
+  "descripcion": "Administrador web liviano para PostgreSQL, MySQL y MariaDB.",
+  "imagen": "adminer:4.8.1",
+  "puerto": 8080,
+  "salud": "/",
+  "env": [],
+  "volumen": null,
+  "base": null,
+  "recursos": {
+    "requests": {
+      "cpu": "50m",
+      "memory": "32Mi"
+    },
+    "limits": {
+      "cpu": "200m",
+      "memory": "128Mi"
+    }
+  },
+  "notas": "Use como servidor el host de su base (db-<nombre>) y las credenciales de la pantalla Bases de datos."
+}

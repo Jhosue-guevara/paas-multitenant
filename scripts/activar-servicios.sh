@@ -1,0 +1,133 @@
+#!/usr/bin/env bash
+# ============================================================
+#  ACTIVAR LOS SERVICIOS NUEVOS DEL PaaS
+#
+#  El sincronizador copia archivos y unidades, pero no crea
+#  usuarios ni enciende servicios. Este script hace esa parte.
+#  Se puede correr varias veces: cada paso comprueba antes de
+#  actuar. Termina con una comprobacion de cada pieza.
+#
+#  Uso:  sudo bash scripts/activar-servicios.sh
+# ============================================================
+
+set -uo pipefail
+
+REPO="${PAAS_REPO:-/home/admin1/paas-multitenant}"
+KC="sudo -u admin1 -H /usr/local/bin/kubectl"
+HELM="sudo -u admin1 -H helm"
+FALLAS=0
+
+paso()  { printf '\n== %s\n' "$*"; }
+ok()    { printf '   ok      %s\n' "$*"; }
+aviso() { printf '   AVISO   %s\n' "$*"; }
+falla() { printf '   FALLA   %s\n' "$*"; FALLAS=$((FALLAS + 1)); }
+
+[ "$(id -u)" -eq 0 ] || { echo "Ejecute con sudo."; exit 1; }
+cd "$REPO" || { echo "No existe $REPO"; exit 1; }
+
+# ---------- 1. Programas que usan los servicios nuevos ----------
+paso "Programas necesarios"
+for p in git ssh ssh-keygen python3 helm; do
+  command -v "$p" >/dev/null 2>&1 && ok "$p" || falla "falta $p (apt install git openssh-client)"
+done
+
+# ---------- 2. Usuarios y grupos ----------
+paso "Usuarios y grupos"
+getent group paas-registros >/dev/null || groupadd paas-registros
+id paas-lectura >/dev/null 2>&1 || useradd -r -M -d /opt/paas-lectura -s /usr/sbin/nologin -g paas-registros paas-lectura
+# El panel habla con el servicio de registros por su socket.
+id -nG paas-cliente | grep -qw paas-registros || usermod -aG paas-registros paas-cliente
+ok "paas-lectura y paas-registros; paas-cliente en paas-registros"
+
+# ---------- 3. Carpetas de estado y servicio de registros ----------
+paso "Carpetas"
+install -d -o paas-lectura -g paas-registros -m 750 /opt/paas-lectura
+install -o paas-lectura -g paas-registros -m 750 panel/registros.py /opt/paas-lectura/registros.py
+for d in previas facturacion alertas deteccion llaves catalogo catalogo-estado; do
+  install -d -o paas-admin -g paas-admin -m 755 "/opt/paas/$d"
+done
+for f in catalogo/*.json; do
+  install -o paas-admin -g paas-admin -m 644 "$f" "/opt/paas/catalogo/$(basename "$f")"
+done
+for d in bases tareas; do
+  install -d -o paas-admin -g paas-cliente -m 2750 "/opt/paas/$d"
+done
+ok "/opt/paas-lectura, las carpetas de estado y las definiciones del catalogo"
+
+# ---------- 4. cert-manager y manifiestos ----------
+paso "cert-manager"
+if $KC get crd certificates.cert-manager.io >/dev/null 2>&1; then
+  ok "ya instalado"
+else
+  $HELM repo add jetstack https://charts.jetstack.io --force-update >/dev/null
+  $HELM install cert-manager jetstack/cert-manager -n cert-manager --create-namespace \
+    --set crds.enabled=true >/dev/null && ok "instalado" || falla "no se pudo instalar cert-manager"
+  $KC -n cert-manager rollout status deploy/cert-manager-webhook --timeout=180s >/dev/null || true
+fi
+
+paso "Manifiestos 04 y 05 (emisor TLS y cuenta de solo lectura)"
+for m in manifiestos/04-emisor-autofirmado.yaml manifiestos/05-lectura-registros.yaml; do
+  $KC apply -f "$m" >/dev/null && ok "$(basename "$m")" || falla "no se pudo aplicar $(basename "$m")"
+done
+
+# ---------- 5. Kubeconfig de solo lectura ----------
+paso "Kubeconfig del servicio de registros"
+if bash scripts/kubeconfig-lectura.sh >/tmp/paas-kubeconfig.log 2>&1; then
+  ok "generado y comprobado con kubectl auth can-i"
+else
+  falla "kubeconfig-lectura.sh fallo; vea /tmp/paas-kubeconfig.log"
+fi
+
+# ---------- 6. Servicios y timers ----------
+paso "Servicios y timers"
+cp systemd/*.service systemd/*.timer /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now paas-registros >/dev/null 2>&1 && ok "paas-registros" || falla "paas-registros no arranco"
+for t in paas-facturacion paas-alertas paas-tareas paas-llaves; do
+  systemctl enable --now "$t.timer" >/dev/null 2>&1 && ok "$t.timer" || falla "$t.timer no arranco"
+done
+# El panel toma el grupo paas-registros y los modulos nuevos al reiniciarse.
+systemctl restart paas-panel paas-watcher && ok "paas-panel y paas-watcher reiniciados"
+
+# ---------- 7. Tareas de una sola vez ----------
+paso "Limpieza del laboratorio anterior"
+if $KC get deploy sitio-super-selectos -n super-selectos >/dev/null 2>&1; then
+  $KC delete deploy/sitio-super-selectos svc/web-selectos -n super-selectos --ignore-not-found >/dev/null \
+    && ok "borrados sitio-super-selectos y web-selectos" || falla "no se pudieron borrar"
+else
+  ok "sitio-super-selectos ya no existe"
+fi
+
+paso "Emisor de certificados en los values.yaml de los clientes"
+if grep -l 'emisor: "letsencrypt-prod"' /opt/paas/clientes/*/values.yaml >/dev/null 2>&1; then
+  sed -i 's/emisor: "letsencrypt-prod"/emisor: "paas-autofirmado"/' /opt/paas/clientes/*/values.yaml
+  ok "cambiado a paas-autofirmado (el watcher los vuelve a desplegar)"
+else
+  ok "ninguno usa letsencrypt-prod"
+fi
+
+paso "Contraseña de la base de Simán"
+ACTUAL=$($KC get secret postgres-cred -n almacenes-siman -o jsonpath='{.data.POSTGRES_PASSWORD}' 2>/dev/null | base64 -d 2>/dev/null)
+if [ "$ACTUAL" = "CAMBIAR_ESTA_CLAVE" ]; then
+  aviso "sigue siendo CAMBIAR_ESTA_CLAVE, que esta publicada en el historial del repositorio."
+  aviso "No se cambia sola: la aplicacion de Siman puede tenerla en sus variables de entorno."
+  aviso "Pasos en el README, seccion 'Contraseña de la base de Simán'."
+else
+  ok "ya no es la contraseña publicada"
+fi
+
+# ---------- 8. Comprobacion ----------
+paso "Comprobacion"
+for u in paas-panel paas-watcher paas-registros; do
+  systemctl is-active --quiet "$u" && ok "$u activo" || falla "$u no esta activo (journalctl -u $u)"
+done
+for t in paas-facturacion paas-alertas paas-tareas paas-llaves paas-sync; do
+  systemctl is-active --quiet "$t.timer" && ok "$t.timer activo" || falla "$t.timer no esta activo"
+done
+[ -S /run/paas-registros/registros.sock ] && ok "socket de registros" || falla "no existe /run/paas-registros/registros.sock"
+$KC get clusterissuer paas-autofirmado -o jsonpath='{.status.conditions[0].status}' 2>/dev/null | grep -q True \
+  && ok "ClusterIssuer paas-autofirmado listo" || aviso "ClusterIssuer paas-autofirmado todavia no esta listo"
+
+echo
+if [ "$FALLAS" -eq 0 ]; then echo "Todo activo."; else echo "$FALLAS paso(s) con falla: revise los mensajes de arriba."; fi
+exit "$FALLAS"

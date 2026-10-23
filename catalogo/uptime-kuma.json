@@ -1,0 +1,27 @@
+{
+  "id": "uptime-kuma",
+  "nombre": "Uptime Kuma",
+  "categoria": "analitica",
+  "icono": "uptimekuma",
+  "descripcion": "Monitor de disponibilidad: revisa sus sitios y servicios y avisa cuando caen.",
+  "imagen": "louislam/uptime-kuma:1.23.13",
+  "puerto": 3001,
+  "salud": "/",
+  "env": [],
+  "volumen": {
+    "ruta": "/app/data",
+    "tamano": "1Gi"
+  },
+  "base": null,
+  "recursos": {
+    "requests": {
+      "cpu": "50m",
+      "memory": "128Mi"
+    },
+    "limits": {
+      "cpu": "300m",
+      "memory": "384Mi"
+    }
+  },
+  "notas": "Al abrirlo por primera vez le pide crear su usuario administrador."
+}

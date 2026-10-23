@@ -1,0 +1,166 @@
+# Cuenta del servicio de registros y consola (panel/registros.py).
+#
+# El panel no tiene kubeconfig. Cuando un cliente abre "Registros", el panel
+# le pide las lineas al servicio paas-registros por un socket Unix, y ese
+# servicio habla con Kubernetes con ESTA cuenta y nada mas. Si alguien
+# compromete el servicio, lo peor que consigue es leer registros de los
+# inquilinos y del Ingress y abrir una consola en los pods de los inquilinos
+# (la consola web del panel): no puede crear, borrar ni modificar recursos,
+# ni leer Secrets, ni entrar en pods del sistema o del Ingress.
+#
+# Se aplica con:   kubectl apply -f manifiestos/05-lectura-registros.yaml
+# y despues:       sudo scripts/kubeconfig-lectura.sh
+
+# Namespace propio: la cuenta no vive en el de ningun inquilino, asi que
+# ningun cliente puede montar su token en un pod.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: paas-plataforma
+  labels:
+    gestionado-por: paas
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: paas-lectura
+  namespace: paas-plataforma
+  labels:
+    gestionado-por: paas
+# El token no se monta en ningun pod: lo usa un proceso del servidor.
+automountServiceAccountToken: false
+---
+# Desde Kubernetes 1.24 las cuentas no reciben un token permanente. Este
+# Secret pide uno al controlador de tokens; kubeconfig-lectura.sh lo copia
+# al kubeconfig de paas-lectura. Para revocarlo basta con borrar el Secret.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: paas-lectura-token
+  namespace: paas-plataforma
+  labels:
+    gestionado-por: paas
+  annotations:
+    kubernetes.io/service-account.name: paas-lectura
+type: kubernetes.io/service-account-token
+---
+# Lo minimo para listar los pods de una aplicacion y leer sus registros:
+#   pods      get/list  -> el selector de pod y la pantalla Servicios
+#   pods/log  get       -> kubectl logs (tambien con --follow)
+# Sin watch, sin secrets, sin exec ni attach, sin verbos de escritura.
+# Es un ClusterRole solo para no repetir las reglas en cada namespace: no se
+# ata con un ClusterRoleBinding, asi que por si solo no da acceso a nada.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: paas-lectura-registros
+  labels:
+    gestionado-por: paas
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+---
+# Un RoleBinding por namespace: el permiso existe solo donde se ata.
+# Los inquilinos, para la solapa "Terminal" de cada cliente.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: paas-lectura-registros
+  namespace: super-selectos
+  labels:
+    gestionado-por: paas
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: paas-lectura-registros
+subjects:
+  - kind: ServiceAccount
+    name: paas-lectura
+    namespace: paas-plataforma
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: paas-lectura-registros
+  namespace: almacenes-siman
+  labels:
+    gestionado-por: paas
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: paas-lectura-registros
+subjects:
+  - kind: ServiceAccount
+    name: paas-lectura
+    namespace: paas-plataforma
+---
+# El controlador Ingress, para la solapa "Servidor". Sus registros mezclan a
+# todos los inquilinos: el servicio de registros solo entrega las lineas cuyo
+# upstream es exactamente "[<namespace>-<app>-80]" del cliente con sesion.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: paas-lectura-registros
+  namespace: ingress-nginx
+  labels:
+    gestionado-por: paas
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: paas-lectura-registros
+subjects:
+  - kind: ServiceAccount
+    name: paas-lectura
+    namespace: paas-plataforma
+---
+# Consola web: kubectl exec abre una sesion con POST/GET sobre pods/exec.
+#   pods/exec  create, get  -> nada mas (sin attach, portforward ni proxy)
+# Se ata SOLO en los namespaces de los inquilinos: nunca en ingress-nginx,
+# kube-system ni paas-plataforma. El servicio comprueba ademas que el pod sea
+# de la aplicacion del cliente con sesion antes de abrir la consola.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: paas-consola
+  labels:
+    gestionado-por: paas
+rules:
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["create", "get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: paas-consola
+  namespace: super-selectos
+  labels:
+    gestionado-por: paas
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: paas-consola
+subjects:
+  - kind: ServiceAccount
+    name: paas-lectura
+    namespace: paas-plataforma
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: paas-consola
+  namespace: almacenes-siman
+  labels:
+    gestionado-por: paas
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: paas-consola
+subjects:
+  - kind: ServiceAccount
+    name: paas-lectura
+    namespace: paas-plataforma

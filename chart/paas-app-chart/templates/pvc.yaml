@@ -1,0 +1,16 @@
+{{- if .Values.volumen.ruta }}
+{{- /* Volumen de las aplicaciones del catalogo. Lo crea y lo borra Helm con el release. */}}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ printf "%s-datos" .Values.appName }}
+  labels:
+    app: {{ .Values.appName }}
+    gestionado-por: paas
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: {{ .Values.volumen.tamano | default "1Gi" | quote }}
+{{- end }}

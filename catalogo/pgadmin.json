@@ -1,0 +1,47 @@
+{
+  "id": "pgadmin",
+  "nombre": "pgAdmin",
+  "categoria": "bases-de-datos",
+  "icono": "",
+  "descripcion": "Herramienta de administracion de PostgreSQL con consultas, esquemas y respaldos.",
+  "imagen": "dpage/pgadmin4:8.12",
+  "puerto": 80,
+  "salud": "/misc/ping",
+  "env": [
+    {
+      "nombre": "PGADMIN_DEFAULT_EMAIL",
+      "valor": "admin@example.com"
+    },
+    {
+      "nombre": "PGADMIN_DEFAULT_PASSWORD",
+      "generar": "secreto"
+    }
+  ],
+  "volumen": {
+    "ruta": "/var/lib/pgadmin",
+    "tamano": "1Gi",
+    "fsGroup": 5050
+  },
+  "base": null,
+  "recursos": {
+    "requests": {
+      "cpu": "100m",
+      "memory": "192Mi"
+    },
+    "limits": {
+      "cpu": "500m",
+      "memory": "512Mi"
+    }
+  },
+  "mostrar": [
+    {
+      "etiqueta": "Correo",
+      "variable": "PGADMIN_DEFAULT_EMAIL"
+    },
+    {
+      "etiqueta": "Contraseña",
+      "variable": "PGADMIN_DEFAULT_PASSWORD"
+    }
+  ],
+  "notas": "El primer arranque tarda cerca de un minuto mientras pgAdmin prepara su configuracion."
+}

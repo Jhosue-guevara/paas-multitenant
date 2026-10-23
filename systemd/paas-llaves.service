@@ -1,0 +1,25 @@
+[Unit]
+Description=Llaves de despliegue para repositorios privados del PaaS
+After=network-online.target minikube.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=paas-admin
+Group=paas-admin
+Environment=HOME=/opt/paas
+Environment=KUBECONFIG=/opt/paas/.kube/config
+Environment=PAAS_CLIENTES=/opt/paas/clientes
+Environment=PAAS_LLAVES=/opt/paas/llaves
+ExecStart=/usr/bin/python3 /opt/paas/llaves.py
+# La llave publica y el estado quedan 644 para que el panel los lea. La
+# privada solo existe un instante en el /tmp privado del servicio (PrivateTmp)
+# antes de guardarse como Secret en paas-plataforma.
+UMask=0022
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+# llaves/: publicas, estado y known_hosts. clientes/: retirar las solicitudes. El log comun.
+ReadWritePaths=/opt/paas/llaves /opt/paas/clientes /opt/paas/despliegues.log

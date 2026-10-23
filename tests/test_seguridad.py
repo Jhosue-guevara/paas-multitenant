@@ -137,6 +137,12 @@ class WatcherBase(unittest.TestCase):
         self.w.BITACORA = os.path.join(self.admin, "despliegues.log")
         self.w.REGISTRO_DOMINIOS = os.path.join(self.admin, "dominios.json")
         self.w.CONSTRUCCIONES = os.path.join(self.admin, "construcciones.json")
+        # Toda la zona del administrador queda en la carpeta temporal de la prueba.
+        self.w.REPOSITORIOS = os.path.join(self.admin, "repositorios.json")
+        if hasattr(self.w, "DETECCION"):
+            self.w.DETECCION = os.path.join(self.admin, "deteccion")
+        if hasattr(self.w, "BASES"):
+            self.w.BASES = os.path.join(self.admin, "bases")
         self.w.DOMINIO_BASE = "paas.local"
         self.w.registrar = lambda mensaje: None
         self.llamadas = []
@@ -434,8 +440,23 @@ class ColisionDominiosPanel(unittest.TestCase):
                                       {"usuario": usuario, "contrasena": "clave-de-prueba"})
         return galleta.split(";")[0]
 
+    @classmethod
+    def _seguir(cls, ruta, cookie=None, saltos=5):
+        """GET siguiendo redirecciones. Devuelve (estado, ruta final, html)."""
+        for _ in range(saltos):
+            c = http.client.HTTPConnection("127.0.0.1", cls.puerto, timeout=10)
+            c.request("GET", ruta, headers={"Cookie": cookie or cls.cookie})
+            r = c.getresponse()
+            cuerpo = r.read().decode("utf-8", "replace")
+            if r.status in (301, 302, 303) and r.getheader("Location"):
+                ruta = r.getheader("Location")
+                continue
+            return r.status, ruta, cuerpo
+        raise AssertionError("demasiadas redirecciones desde %s" % ruta)
+
     def _csrf(self):
-        _, _, html = self._peticion("GET", "/despliegue", cookie=self.cookie)
+        # Ajustes > General siempre tiene un formulario con el csrf de la sesion.
+        _, _, html = self._seguir("/despliegue")
         return re.search(r'name="csrf" value="([^"]+)"', html).group(1)
 
     def _values_b(self):

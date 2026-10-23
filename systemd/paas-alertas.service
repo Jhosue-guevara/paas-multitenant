@@ -1,0 +1,31 @@
+[Unit]
+Description=Alertas de los inquilinos del PaaS
+After=network-online.target minikube.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=paas-admin
+Group=paas-admin
+Environment=HOME=/opt/paas
+Environment=KUBECONFIG=/opt/paas/.kube/config
+Environment=PAAS_CLIENTES=/opt/paas/clientes
+Environment=PAAS_ALERTAS=/opt/paas/alertas
+# La misma direccion de Prometheus que la facturacion (Nginx en el servidor).
+Environment=PAAS_PROMETHEUS=http://192.168.85.132:9090
+# Direccion de la consola que va en cada aviso.
+Environment=PAAS_URL_CONSOLA=http://192.168.85.132:8088
+# IPs que un webhook nunca puede alcanzar, ademas de todas las privadas.
+Environment=PAAS_IPS_BLOQUEADAS=192.168.85.132,192.168.49.2
+# Correo: preparado pero desactivado mientras no se defina PAAS_SMTP_HOST
+# (y PAAS_SMTP_PUERTO, PAAS_SMTP_USUARIO, PAAS_SMTP_CLAVE, PAAS_SMTP_REMITENTE).
+ExecStart=/usr/bin/python3 /opt/paas/alertas.py
+# estado.json e historial.jsonl quedan 644 para que el panel los lea.
+UMask=0022
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+# alertas/: estado e historial. clientes/: retirar prueba.json. El log comun.
+ReadWritePaths=/opt/paas/alertas /opt/paas/clientes /opt/paas/despliegues.log

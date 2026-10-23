@@ -1,0 +1,10 @@
+[Unit]
+Description=Atiende cada 15 segundos las solicitudes de llaves de despliegue
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=15s
+AccuracySec=2s
+
+[Install]
+WantedBy=timers.target

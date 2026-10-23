@@ -307,7 +307,7 @@ class OpcionesDeGit(unittest.TestCase):
 # ============================================================ panel
 class PanelBase(unittest.TestCase):
     """El servidor de prueba de ColisionDominiosPanel, sin sus pruebas."""
-    for _n in ("setUpClass", "tearDownClass", "_peticion", "_entrar", "_csrf", "_values_b", "setUp"):
+    for _n in ("setUpClass", "tearDownClass", "_peticion", "_seguir", "_entrar", "_csrf", "_values_b", "setUp"):
         locals()[_n] = ColisionDominiosPanel.__dict__[_n]
     del _n
 
@@ -357,7 +357,8 @@ class PanelGitHub(PanelBase):
         otro = "https://github.com/Jhosue-guevara/selectos-catalogo"
         self._conectar(URL, rama="master")
         self._conectar(otro)
-        _, _, html = self._peticion("GET", "/imagen", cookie=self.cookie)
+        _, ruta, html = self._seguir("/imagen")
+        self.assertTrue(ruta.endswith("/origen"), ruta)
         self.assertIn("Jhosue-guevara/siman-inventario", html)
         self.assertIn("Jhosue-guevara/selectos-catalogo", html)
         self.assertIn("Repositorios conectados", html)
@@ -376,7 +377,7 @@ class PanelGitHub(PanelBase):
 
     def test_la_pagina_muestra_el_repositorio_conectado(self):
         self._conectar(URL)
-        _, _, html = self._peticion("GET", "/imagen", cookie=self.cookie)
+        _, _, html = self._seguir("/imagen")
         self.assertIn('value="repositorio" checked', html)
         self.assertIn("Despliegue automático con cada commit", html)
 
@@ -395,7 +396,9 @@ class PaginaPublica(PanelBase):
         self.assertIn('action="/acceder"', html)
 
     def test_con_sesion_la_portada_es_la_consola(self):
-        _, _, html = self._peticion("GET", "/", cookie=self.cookie)
+        estado, ruta, html = self._seguir("/")
+        self.assertEqual(estado, 200)
+        self.assertTrue(ruta.startswith("/proyectos/"), ruta)
         self.assertIn("Redesplegar", html)
 
 

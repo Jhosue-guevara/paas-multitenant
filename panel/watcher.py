@@ -19,6 +19,7 @@ import csv
 import json
 import stat
 import shutil
+import secrets
 import hashlib
 import tarfile
 import zipfile
@@ -26,6 +27,23 @@ import tempfile
 import unicodedata
 import subprocess
 import datetime
+
+# Vistas previas de los pull requests (previas.py vive junto a este archivo).
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+try:
+    import previas
+except ImportError:
+    previas = None
+# Aplicaciones del catalogo (catalogo.py vive junto a este archivo).
+try:
+    import catalogo
+except ImportError:
+    catalogo = None
+# Propuesta de Dockerfile para repositorios que no traen uno.
+try:
+    import deteccion_lenguaje
+except ImportError:
+    deteccion_lenguaje = None
 
 CHART = os.environ.get("PAAS_CHART", "/opt/paas/charts/paas-app-chart")
 RAIZ = os.environ.get("PAAS_CLIENTES", "/opt/paas/clientes")
@@ -237,7 +255,10 @@ def reservar_dominios(hosts, inquilino, liberar=True):
     """
     reg = leer_registro_dominios()
     if liberar:
-        reg = {h: v for h, v in reg.items() if v.get("inquilino") != inquilino or h in hosts}
+        # Los hosts de las vistas previas (previas.py) y de las aplicaciones del
+        # catalogo (catalogo.py) no los gestiona el despliegue de produccion.
+        reg = {h: v for h, v in reg.items()
+               if v.get("inquilino") != inquilino or h in hosts or v.get("previa") or v.get("app")}
     for h in hosts:
         if reg.get(h, {}).get("inquilino") in (None, inquilino):
             reg.setdefault(h, {"inquilino": inquilino, "desde": iso()})
@@ -336,7 +357,12 @@ ESQUEMA_VALUES = [
     ("dominio", [("base", "texto"), ("propio", "texto"), ("tls", "booleano"), ("emisor", "texto")]),
     ("rateLimit", [("enabled", "booleano"), ("peticionesPorMinuto", "entero"),
                    ("conexionesSimultaneas", "entero")]),
+    ("salud", [("ruta", "texto"), ("puerto", "entero")]),
 ]
+# Bloques que pueden faltar (los archivos anteriores no los tienen) y su valor
+# por defecto. salud.puerto 0 significa "el puerto de la aplicacion".
+OPCIONALES = {"salud": {"ruta": "/", "puerto": 0}}
+RUTA_SALUD = re.compile(r"^/[A-Za-z0-9._~/-]{0,200}$")
 
 
 def _escalar(tipo, crudo):
@@ -426,9 +452,11 @@ def interpretar_values(texto):
                 d[clave] = _escalar(tipo, resto)
         except ValueError as err:
             return None, ["%s: %s" % (clave, err)]
-    faltan = [c for c, _ in ESQUEMA_VALUES if c not in d]
+    faltan = [c for c, _ in ESQUEMA_VALUES if c not in d and c not in OPCIONALES]
     if faltan:
         return None, ["faltan las claves: %s" % ", ".join(faltan)]
+    for clave, defecto in OPCIONALES.items():
+        d.setdefault(clave, dict(defecto))
     return d, []
 
 
@@ -448,6 +476,11 @@ def validar_contra_plan(cliente, d):
         fallas.append("el minimo de replicas supera al maximo")
     rango(a["targetCPU"], 10, 95, "umbral de CPU")
     rango(d["containerPort"], 1, 65535, "puerto")
+    if not RUTA_SALUD.match(d["salud"]["ruta"]):
+        fallas.append("la ruta de la comprobacion de salud debe empezar con / y usar solo letras, "
+                      "numeros y . _ ~ / -")
+    if d["salud"]["puerto"] != 0:
+        rango(d["salud"]["puerto"], 1, 65535, "puerto de la comprobacion de salud")
     rango(r["peticionesPorMinuto"], 1, plan["maxRpm"], "peticiones por minuto")
     rango(r["conexionesSimultaneas"], 1, plan["maxConexiones"], "conexiones simultaneas")
     if not SEGURO_NOMBRE.match(d["appName"]):
@@ -464,6 +497,11 @@ def validar_contra_plan(cliente, d):
                       % (emisor[:60], ", ".join(sorted(EMISORES_TLS))))
     if len(d["env"]) > 12:
         fallas.append("mas de 12 variables de entorno")
+    inyectadas = variables_inyectadas(namespace)
+    for v in d["env"]:
+        if v["name"] in inyectadas:
+            fallas.append("la variable %s ya la define la base de datos %s; quitela de su "
+                          "configuracion o elimine esa base" % (v["name"], inyectadas[v["name"]]))
     for v in d["env"]:
         if not SEGURO_VAR.match(v["name"]) or len(v["value"]) > 512:
             fallas.append("variable de entorno no valida: %s" % v["name"][:30])
@@ -476,8 +514,16 @@ def emisor_de(dom):
     return dom["emisor"] if dom["emisor"] in EMISORES_TLS else EMISOR_TLS
 
 
-def generar_values(d):
-    """El values.yaml que recibe Helm, escrito por el watcher a partir de lo comprobado."""
+def generar_values(d, bases=None, recursos=None, env_secretos=None, volumen=None):
+    """
+    El values.yaml que recibe Helm, escrito por el watcher a partir de lo comprobado.
+    bases: lista de {secreto, prefijo} de las bases disponibles del inquilino, sacada
+    del estado real (nunca del archivo del cliente). Solo nombres de Secret y
+    prefijos: las credenciales no pasan por aqui.
+    recursos: requests y limits del contenedor; los usan las vistas previas y el catalogo.
+    env_secretos: [{nombre, secreto, clave}] variables por secretKeyRef (catalogo).
+    volumen: {ruta, tamano, fsGroup} un PVC propio (catalogo).
+    """
     j = json.dumps
     a, r, dom = d["autoscaling"], d["rateLimit"], d["dominio"]
     L = ["# Generado por el servicio de despliegue a partir del values.yaml del cliente.",
@@ -498,7 +544,11 @@ def generar_values(d):
             L += ["  - name: %s" % j(v["name"]), "    value: %s" % j(v["value"])]
     else:
         L.append("env: []")
+    salud = d.get("salud") or OPCIONALES["salud"]
     L += ["containerPort: %d" % d["containerPort"],
+          "salud:",
+          "  ruta: %s" % j(salud["ruta"]),
+          "  puerto: %d" % (salud["puerto"] or d["containerPort"]),
           "dominio:",
           "  base: %s" % j(DOMINIO_BASE),
           "  propio: %s" % j(dom["propio"].lower()),
@@ -507,7 +557,30 @@ def generar_values(d):
           "rateLimit:",
           "  enabled: true",
           "  peticionesPorMinuto: %d" % r["peticionesPorMinuto"],
-          "  conexionesSimultaneas: %d" % r["conexionesSimultaneas"], ""]
+          "  conexionesSimultaneas: %d" % r["conexionesSimultaneas"]]
+    if bases is not None:
+        if bases:
+            L.append("basesDeDatos:")
+            for b in bases:
+                L += ["  - secreto: %s" % j(b["secreto"]), "    prefijo: %s" % j(b["prefijo"])]
+        else:
+            L.append("basesDeDatos: []")
+    if recursos:
+        L.append("recursos:")
+        for tipo in ("requests", "limits"):
+            L.append("  %s:" % tipo)
+            for clave in ("cpu", "memory"):
+                L.append("    %s: %s" % (clave, j(recursos[tipo][clave])))
+    if env_secretos:
+        L.append("envSecretos:")
+        for v in env_secretos:
+            L += ["  - nombre: %s" % j(v["nombre"]), "    secreto: %s" % j(v["secreto"]),
+                  "    clave: %s" % j(v["clave"])]
+    if volumen:
+        L += ["volumen:", "  ruta: %s" % j(volumen["ruta"]), "  tamano: %s" % j(volumen["tamano"])]
+        if volumen.get("fsGroup"):
+            L.append("  fsGroup: %d" % int(volumen["fsGroup"]))
+    L.append("")
     return "\n".join(L)
 
 
@@ -1079,7 +1152,62 @@ def leer_conexion(carpeta):
     rama = str(actual.get("rama") or "")
     if rama and not RAMA_GIT.match(rama):
         raise ValueError("el nombre de la rama no es valido")
-    return {"url": url, "rama": rama, "auto": actual.get("auto") is not False}
+    return {"url": url, "rama": rama, "auto": actual.get("auto") is not False,
+            "privado": actual.get("privado") is True}
+
+
+# Repositorios privados: llaves de despliegue (panel/llaves.py). Se importa al
+# usarlo, porque llaves.py importa este modulo. Las pruebas pueden fijar LLAVES_MOD.
+LLAVES_MOD = None
+MOTIVO_PRIVADO = ("El repositorio es privado y su llave de despliegue no está verificada: "
+                  "compruébela en Origen")
+AYUDA_PRIVADO = ("Si el repositorio es privado, marque 'Repositorio privado' en Origen y use una "
+                 "llave de despliegue.")
+
+
+def _llaves():
+    global LLAVES_MOD
+    if LLAVES_MOD is None:
+        import llaves
+        LLAVES_MOD = llaves
+    return LLAVES_MOD
+
+
+def _llave_verificada(conexion, namespace):
+    ll = _llaves()
+    estado = ll.leer_estado(namespace, conexion["url"])
+    if not isinstance(estado, dict) or estado.get("estado") != "verificada":
+        raise ValueError(MOTIVO_PRIVADO)
+    return ll
+
+
+def consultar_conexion(conexion, namespace):
+    """(sha, rama) de la conexion del cliente: https si es publica, SSH con su llave si es privada."""
+    if not conexion.get("privado"):
+        try:
+            return consultar_commit(conexion["url"], conexion["rama"])
+        except ValueError as err:
+            if "compruebe que exista" in str(err):
+                raise ValueError("%s. %s" % (err, AYUDA_PRIVADO))
+            raise
+    ll = _llave_verificada(conexion, namespace)
+    try:
+        return ll.ls_remote(namespace, conexion["url"], conexion["rama"])
+    except ll.ErrorLlave as err:
+        raise ValueError(str(err))
+
+
+def clonar_conexion(conexion, namespace, rama, destino):
+    """Clona la rama de la conexion del cliente; los repositorios privados, por SSH con su llave."""
+    if not conexion.get("privado"):
+        return clonar_repositorio(conexion["url"], rama, destino)
+    ll = _llave_verificada(conexion, namespace)
+    try:
+        with ll.entorno_ssh(namespace, conexion["url"]) as entorno:
+            return clonar_repositorio(ll.url_ssh(conexion["url"]), rama, destino,
+                                      entorno=entorno, opciones=ll.OPCIONES_GIT_SSH)
+    except ll.ErrorLlave as err:
+        raise ValueError(str(err))
 
 
 def consultar_commit(url, rama):
@@ -1124,7 +1252,7 @@ def _peso(carpeta):
     return total, archivos
 
 
-def clonar_repositorio(url, rama, destino):
+def clonar_repositorio(url, rama, destino, entorno=None, opciones=None):
     """
     Clona solo el ultimo commit de la rama. Se vigila el tamano mientras
     descarga: un repositorio enorme se corta al pasar el tope, no al final.
@@ -1132,8 +1260,9 @@ def clonar_repositorio(url, rama, destino):
     """
     hogar = tempfile.mkdtemp(prefix="paas-git-")
     try:
-        entorno = _entorno_git(hogar)
-        cmd = [GIT] + OPCIONES_GIT + ["clone", "--depth", "1", "--single-branch", "--no-tags",
+        # entorno y opciones los fija llaves.py para el camino SSH de los privados.
+        entorno = entorno or _entorno_git(hogar)
+        cmd = [GIT] + (opciones or OPCIONES_GIT) + ["clone", "--depth", "1", "--single-branch", "--no-tags",
                                       "--branch", rama, url, destino]
         proceso = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                                    env=entorno)
@@ -1162,7 +1291,7 @@ def clonar_repositorio(url, rama, destino):
         shutil.rmtree(hogar, ignore_errors=True)
 
 
-def revisar_arbol(carpeta):
+def revisar_arbol(carpeta, exigir_dockerfile=True):
     """La misma politica que los comprimidos: solo archivos y carpetas, con topes."""
     # .git no entra en el contexto de construccion. Sus paquetes son de solo lectura.
     def forzar(funcion, ruta, _):
@@ -1184,7 +1313,7 @@ def revisar_arbol(carpeta):
     if total > MAX_REPO or archivos > MAX_ARCHIVOS_REPO:
         raise ValueError("el repositorio supera %d MB o %d archivos"
                          % (MAX_REPO // (1024 * 1024), MAX_ARCHIVOS_REPO))
-    if not os.path.isfile(os.path.join(carpeta, "Dockerfile")):
+    if exigir_dockerfile and not os.path.isfile(os.path.join(carpeta, "Dockerfile")):
         raise ValueError("no hay un Dockerfile en la raiz del repositorio")
 
 
@@ -1204,6 +1333,80 @@ def anotar_repositorio(cliente, **campos):
 
 _ultima_revision = {}       # cliente -> cuando se pregunto a GitHub por ultima vez
 
+# Repositorios sin Dockerfile: la plataforma propone uno (deteccion_lenguaje)
+# y lo guarda en la zona del administrador; el cliente lo revisa en el panel y
+# lo aprueba (dockerfile-aprobado.json en su carpeta). Hasta entonces no se
+# construye. El aprobado pasa por el mismo analizador y el mismo almacen.
+DETECCION = os.environ.get("PAAS_DETECCION", "/opt/paas/deteccion")
+MAX_DOCKERFILE = 64 * 1024
+
+
+def guardar_propuesta(ns, propuesta):
+    try:
+        if not os.path.isdir(DETECCION):
+            os.makedirs(DETECCION, exist_ok=True)
+        escribir_json_admin(os.path.join(DETECCION, ns + ".json"), propuesta, modo=0o644)
+    except OSError as err:
+        registrar("No se pudo guardar la propuesta de Dockerfile de %s: %s" % (ns, err))
+
+
+def retirar_propuesta(ns):
+    try:
+        os.remove(os.path.join(DETECCION, ns + ".json"))
+    except OSError:
+        pass
+
+
+def leer_aprobado(carpeta, url, rama, rama_conexion=None):
+    """
+    El Dockerfile aprobado por el cliente para esta conexion, o None. Una
+    aprobacion con rama "" vale para la rama predeterminada: coincide cuando
+    la conexion tampoco fija rama (rama es entonces la ya resuelta).
+    """
+    datos = leer_json(os.path.join(carpeta, "dockerfile-aprobado.json"), MAX_DOCKERFILE + 4096)
+    if not isinstance(datos, dict):
+        return None
+    texto = datos.get("dockerfile")
+    aprobada = datos.get("rama")
+    misma_rama = aprobada == rama or (aprobada == "" and rama_conexion == "")
+    if (normalizar_url_github(datos.get("repositorio")) != url or not misma_rama
+            or not isinstance(texto, str) or not texto.strip() or "\x00" in texto
+            or len(texto.encode("utf-8")) > MAX_DOCKERFILE):
+        return None
+    return texto
+
+
+def preparar_dockerfile(cliente, conf, carpeta, conexion, rama, sha, contexto, entrada):
+    """
+    Deja un Dockerfile en el contexto. Devuelve True si se puede construir;
+    si no, deja el motivo en entrada y la propuesta para el panel.
+    """
+    ns = conf["namespace"]
+    if os.path.isfile(os.path.join(contexto, "Dockerfile")):
+        retirar_propuesta(ns)                  # el del repositorio tiene prioridad
+        return True
+    aprobado = leer_aprobado(carpeta, conexion["url"], rama, conexion.get("rama", ""))
+    if aprobado is not None:
+        with open(os.path.join(contexto, "Dockerfile"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(aprobado)
+        entrada["dockerfile"] = "generado por la plataforma y aprobado"
+        return True
+    propuesta = deteccion_lenguaje.detectar(contexto) if deteccion_lenguaje else None
+    base = {"repositorio": conexion["url"], "rama": rama, "sha": sha, "generado": iso()}
+    if propuesta is None:
+        guardar_propuesta(ns, dict(base, lenguaje=None, evidencia=[], dockerfile="", puerto=0, notas=[]))
+        entrada["motivo"] = ("No se pudo deducir el lenguaje: agregue un Dockerfile en la raiz del "
+                             "repositorio.")
+        registrar("RECHAZADO  %s -> repositorio sin Dockerfile y sin lenguaje reconocible" % cliente)
+        return False
+    guardar_propuesta(ns, dict(base, **propuesta))
+    entrada["esperando"] = True
+    entrada["motivo"] = ("El repositorio no tiene Dockerfile. La plataforma propone uno para %s: "
+                         "reviselo y apruebelo en Origen para construir." % propuesta["lenguaje"])
+    registrar("ESPERANDO  %s -> Dockerfile propuesto para %s, falta la aprobacion del cliente"
+              % (cliente, propuesta["lenguaje"]))
+    return False
+
 
 def construir_repositorio(cliente, conf, carpeta, repositorio, entrada, forzar=False):
     """
@@ -1219,11 +1422,12 @@ def construir_repositorio(cliente, conf, carpeta, repositorio, entrada, forzar=F
 
     try:
         conexion = leer_conexion(carpeta)
-        sha, rama = consultar_commit(conexion["url"], conexion["rama"])
+        sha, rama = consultar_conexion(conexion, conf["namespace"])
         _ultima_revision[cliente] = time.time()
     except ValueError as err:
         registrar("RECHAZADO  %s -> %s" % (cliente, err))
-        fallo("No se pudo usar el repositorio: %s." % err)
+        fallo(MOTIVO_PRIVADO + "." if str(err) == MOTIVO_PRIVADO
+              else "No se pudo usar el repositorio: %s." % str(err).rstrip("."))
         return None
     slug = conexion["url"][len("https://github.com/"):]
     entrada.update(repositorio=slug, rama=rama, commit=sha[:7])
@@ -1242,14 +1446,16 @@ def construir_repositorio(cliente, conf, carpeta, repositorio, entrada, forzar=F
     try:
         contexto = os.path.join(temporal, "contexto")
         try:
-            sha, mensaje = clonar_repositorio(conexion["url"], rama, contexto)
-            revisar_arbol(contexto)
+            sha, mensaje = clonar_conexion(conexion, conf["namespace"], rama, contexto)
+            revisar_arbol(contexto, exigir_dockerfile=False)
         except ValueError as err:
             registrar("RECHAZADO  %s -> %s" % (cliente, err))
             fallo("El repositorio fue rechazado: %s." % err)
             return None
         etiqueta = "git-" + sha[:12]
         entrada.update(commit=sha[:7], mensaje=mensaje)
+        if not preparar_dockerfile(cliente, conf, carpeta, conexion, rama, sha, contexto, entrada):
+            return None
         imagen = "%s:%s" % (repositorio, etiqueta)
         registrar("CONSTRUYENDO  %s -> %s" % (cliente, imagen))
         if not construir_desde_contexto(cliente, conf, contexto, imagen, fallo):
@@ -1277,7 +1483,7 @@ def commit_nuevo(cliente, namespace, carpeta, texto_values):
         conexion = leer_conexion(carpeta)
         if not conexion["auto"]:
             return None
-        sha, rama = consultar_commit(conexion["url"], conexion["rama"])
+        sha, rama = consultar_conexion(conexion, namespace)
     except ValueError as err:
         registrar("AVISO  %s -> no se pudo revisar el repositorio: %s" % (cliente, err))
         return None
@@ -1285,6 +1491,355 @@ def commit_nuevo(cliente, namespace, carpeta, texto_values):
     if previo.get("url_intentada") != conexion["url"] or previo.get("rama_intentada") != rama:
         return None                       # conexion nueva: la despliega el cambio de huella
     return (sha, rama) if previo.get("intentado") != sha else None
+
+
+# ------------------------------------------------------------ bases de datos administradas
+# El panel escribe el estado DESEADO en la carpeta del cliente (bases.json:
+# nombre, motor y prefijo). El watcher lo reconcilia con el cluster y guarda el
+# estado REAL en la zona del administrador (BASES/<ns>/estado.json). El
+# namespace sale siempre de CLIENTES por la carpeta: bases.json no lo decide.
+#
+# Las credenciales viven en un Secret por base. La aplicacion las recibe con
+# secretKeyRef (templates/deployment.yaml); el values que recibe Helm solo lleva
+# el nombre del Secret y el prefijo. Una copia para mostrarlas en el panel
+# queda en BASES/<ns>/<nombre>.json (640, grupo paas-cliente por el setgid de
+# la carpeta), fuera de la carpeta del cliente.
+BASES = os.environ.get("PAAS_BASES", "/opt/paas/bases")
+NOMBRE_BASE = re.compile(r"^[a-z][a-z0-9-]{1,20}[a-z0-9]$")
+PREFIJO_BASE = re.compile(r"^[A-Z](?:[A-Z0-9_]{0,18}[A-Z0-9])?$")
+MAX_BASES = 2
+TIEMPO_BASE = int(os.environ.get("PAAS_TIEMPO_BASE", "300"))          # 5 minutos
+CLAVES_BASE = ("HOST", "PORT", "NAME", "USER", "PASSWORD", "URL")
+MOTORES = {
+    "postgresql": {"imagen": "postgres:16-alpine", "puerto": 5432, "esquema": "postgresql",
+                   "datos": "/var/lib/postgresql/data",
+                   "listo": 'pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'},
+    "mysql": {"imagen": "mysql:8.4", "puerto": 3306, "esquema": "mysql", "datos": "/var/lib/mysql",
+              "listo": "mysqladmin ping -h 127.0.0.1 --silent"},
+    # MariaDB 11 ya no trae los alias mysql*: la sonda usa mariadb-admin.
+    "mariadb": {"imagen": "mariadb:11.4", "puerto": 3306, "esquema": "mysql", "datos": "/var/lib/mysql",
+                "listo": "mariadb-admin ping -h 127.0.0.1 --silent"},
+    # redis-cli toma la contrasena de REDISCLI_AUTH (del Secret): no va en argv.
+    "redis": {"imagen": "redis:7.4-alpine", "puerto": 6379, "esquema": "redis", "datos": "/data",
+              "listo": "redis-cli -h 127.0.0.1 ping | grep -q PONG"},
+}
+
+
+def leer_bases_deseadas(carpeta):
+    """
+    Devuelve {nombre: {"motor", "prefijo"}} o None si bases.json no es valido.
+    Con None no se toca nada: un archivo roto no debe borrar bases.
+    """
+    ruta = os.path.join(carpeta, "bases.json")
+    if not os.path.lexists(ruta):
+        return {}
+    datos = leer_json(ruta, 16 * 1024)
+    lista = datos.get("bases") if isinstance(datos, dict) else None
+    if not isinstance(lista, list) or len(lista) > MAX_BASES:
+        return None
+    deseadas, prefijos = {}, set()
+    for b in lista:
+        if not isinstance(b, dict):
+            return None
+        nombre, motor, prefijo = b.get("nombre"), b.get("motor"), b.get("prefijo", "DB")
+        persistencia = b.get("persistencia", True)
+        if (not isinstance(nombre, str) or not NOMBRE_BASE.match(nombre) or motor not in MOTORES
+                or not isinstance(prefijo, str) or not PREFIJO_BASE.match(prefijo)
+                or not isinstance(persistencia, bool)
+                or nombre in deseadas or prefijo in prefijos):
+            return None
+        deseadas[nombre] = {"motor": motor, "prefijo": prefijo}
+        if motor == "redis":
+            # Solo Redis puede ir sin volumen: PostgreSQL y MySQL siempre persisten.
+            deseadas[nombre]["persistencia"] = persistencia
+        prefijos.add(prefijo)
+    return deseadas
+
+
+def _carpeta_bases(ns):
+    return os.path.join(BASES, ns)
+
+
+def leer_estado_bases(ns):
+    datos = leer_json(os.path.join(_carpeta_bases(ns), "estado.json"), 256 * 1024)
+    bases = datos.get("bases") if isinstance(datos, dict) else None
+    return {k: v for k, v in (bases or {}).items() if isinstance(v, dict) and NOMBRE_BASE.match(k)}
+
+
+def guardar_estado_bases(ns, bases):
+    carpeta = _carpeta_bases(ns)
+    if not os.path.isdir(carpeta):
+        os.makedirs(carpeta, exist_ok=True)
+        try:
+            os.chmod(carpeta, 0o2750)
+        except OSError:
+            pass
+    escribir_json_admin(os.path.join(carpeta, "estado.json"), {"bases": bases}, modo=0o640)
+
+
+def bases_inyectadas(ns):
+    """Las bases disponibles del inquilino, como las recibe el chart."""
+    return [{"secreto": "db-" + n, "prefijo": b["prefijo"]}
+            for n, b in sorted(leer_estado_bases(ns).items())
+            if b.get("estado") == "disponible" and PREFIJO_BASE.match(str(b.get("prefijo", "")))]
+
+
+def variables_de(prefijo):
+    return ["%s_%s" % (prefijo, k) for k in CLAVES_BASE]
+
+
+def variables_inyectadas(ns):
+    """{nombre de variable: base} de las bases disponibles."""
+    return {v: b["secreto"][3:] for b in bases_inyectadas(ns) for v in variables_de(b["prefijo"])}
+
+
+def _kubectl(args, entrada=None, limite=60):
+    try:
+        return subprocess.run([KUBECTL] + args, input=entrada, capture_output=True, text=True,
+                              timeout=limite)
+    except subprocess.TimeoutExpired:
+        return None
+
+
+def configuracion_redis(clave, persistencia):
+    """
+    redis.conf, que viaja dentro del Secret y se monta como archivo: asi la
+    contrasena no aparece en los argumentos del proceso ni en el spec del pod.
+    Con persistencia: AOF en el volumen y sin desalojo (las sesiones no se
+    pierden). Sin ella: solo memoria y se desalojan las claves menos usadas.
+    """
+    lineas = ["requirepass %s" % clave, "dir /data", "maxmemory 192mb"]
+    if persistencia:
+        lineas += ["appendonly yes", "appendfsync everysec", 'save ""', "maxmemory-policy noeviction"]
+    else:
+        lineas += ["appendonly no", 'save ""', "maxmemory-policy allkeys-lru"]
+    return "\n".join(lineas) + "\n"
+
+
+def manifiestos_base(ns, nombre, motor, cred, persistencia=True):
+    m = MOTORES[motor]
+    secreto = "db-" + nombre
+    etiquetas = {"gestionado-por": "paas", "paas-base": nombre}
+
+    def de_secreto(variable, clave):
+        return {"name": variable, "valueFrom": {"secretKeyRef": {"name": secreto, "key": clave}}}
+
+    if motor == "postgresql":
+        env = [de_secreto("POSTGRES_DB", "NAME"), de_secreto("POSTGRES_USER", "USER"),
+               de_secreto("POSTGRES_PASSWORD", "PASSWORD"),
+               {"name": "PGDATA", "value": m["datos"] + "/pgdata"}]
+        args = []
+    elif motor == "redis":
+        env = [de_secreto("REDISCLI_AUTH", "PASSWORD")]
+        # El entrypoint de la imagen reconoce "redis-server" y baja a su usuario.
+        args = ["redis-server", "/etc/redis/redis.conf"]
+    else:
+        pre = "MARIADB" if motor == "mariadb" else "MYSQL"
+        env = [de_secreto(pre + "_DATABASE", "NAME"), de_secreto(pre + "_USER", "USER"),
+               de_secreto(pre + "_PASSWORD", "PASSWORD"), de_secreto(pre + "_ROOT_PASSWORD", "ROOT_PASSWORD")]
+        # Cabe en el limite de memoria del plan basico.
+        args = ["--innodb-buffer-pool-size=32M", "--performance-schema=OFF"]
+    datos = {k: str(cred[k]) for k in CLAVES_BASE}
+    if motor in ("mysql", "mariadb"):
+        datos["ROOT_PASSWORD"] = cred["ROOT_PASSWORD"]
+    if motor == "redis":
+        datos["redis.conf"] = configuracion_redis(cred["PASSWORD"], persistencia)
+    contenedor = {
+        "name": "motor", "image": m["imagen"], "env": env,
+        "ports": [{"containerPort": m["puerto"]}],
+        # Contra 127.0.0.1 por TCP: durante la inicializacion los dos motores
+        # arrancan un servidor temporal sin red, asi que la sonda no pasa
+        # hasta que el motor definitivo acepta conexiones.
+        "readinessProbe": {"exec": {"command": ["sh", "-c", m["listo"]]},
+                           "initialDelaySeconds": 5, "periodSeconds": 5, "failureThreshold": 3},
+        "resources": {"requests": {"cpu": "50m", "memory": "128Mi"},
+                      "limits": {"cpu": "250m", "memory": "256Mi"}},
+        "volumeMounts": [{"name": "datos", "mountPath": m["datos"]}],
+    }
+    if args:
+        contenedor["args"] = args
+    volumenes = []
+    if motor == "redis":
+        contenedor["volumeMounts"].append({"name": "configuracion", "mountPath": "/etc/redis", "readOnly": True})
+        volumenes.append({"name": "configuracion", "secret": {
+            "secretName": secreto, "defaultMode": 0o444, "items": [{"key": "redis.conf", "path": "redis.conf"}]}})
+    plantillas = [{"metadata": {"name": "datos", "labels": etiquetas},
+                   "spec": {"accessModes": ["ReadWriteOnce"],
+                            "resources": {"requests": {"storage": "1Gi"}}}}]
+    if not persistencia:
+        # Sin volumen: los datos viven en memoria y se pierden al reiniciar.
+        volumenes.append({"name": "datos", "emptyDir": {}})
+        plantillas = []
+    pod = {"containers": [contenedor]}
+    if volumenes:
+        pod["volumes"] = volumenes
+    conjunto = {"serviceName": secreto, "replicas": 1, "selector": {"matchLabels": etiquetas},
+                "template": {"metadata": {"labels": etiquetas}, "spec": pod}}
+    if plantillas:
+        conjunto["volumeClaimTemplates"] = plantillas
+    return {"apiVersion": "v1", "kind": "List", "items": [
+        {"apiVersion": "v1", "kind": "Secret", "type": "Opaque",
+         "metadata": {"name": secreto, "namespace": ns, "labels": etiquetas}, "stringData": datos},
+        {"apiVersion": "v1", "kind": "Service",
+         "metadata": {"name": secreto, "namespace": ns, "labels": etiquetas},
+         "spec": {"type": "ClusterIP", "selector": etiquetas,
+                  "ports": [{"port": m["puerto"], "targetPort": m["puerto"]}]}},
+        {"apiVersion": "apps/v1", "kind": "StatefulSet",
+         "metadata": {"name": secreto, "namespace": ns, "labels": etiquetas}, "spec": conjunto},
+    ]}
+
+
+def _env_del_cliente(carpeta):
+    try:
+        d, errores = interpretar_values(leer_regular(os.path.join(carpeta, "values.yaml"),
+                                                     64 * 1024).decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return set()
+    return {v["name"] for v in d["env"]} if d else set()
+
+
+def _crear_base(ns, nombre, deseo, carpeta, bases):
+    motor, prefijo = deseo["motor"], deseo["prefijo"]
+    persistencia = deseo.get("persistencia", True) if motor == "redis" else True
+    m = MOTORES[motor]
+    host = "db-%s.%s.svc.cluster.local" % (nombre, ns)
+    # Redis no tiene bases con nombre ni usuarios propios: NAME es la base
+    # logica 0 y USER el usuario predeterminado de Redis 6+. Se mantienen las
+    # seis claves porque el chart inyecta las mismas variables para todo motor.
+    base_logica, usuario = ("0", "default") if motor == "redis" else (nombre.replace("-", "_"), "app")
+    info = {"estado": "creando", "motor": motor, "prefijo": prefijo, "host": host,
+            "puerto": m["puerto"], "base": base_logica, "usuario": usuario,
+            "desde": iso(), "mensaje": ""}
+    if motor == "redis":
+        info["persistencia"] = persistencia
+    bases[nombre] = info
+    choques = sorted(set(variables_de(prefijo)) & _env_del_cliente(carpeta))
+    if choques:
+        info.update(estado="error", mensaje="Las variables %s ya estan definidas en su configuracion; "
+                    "elimine la base y creela con otro prefijo." % ", ".join(choques))
+        registrar("RECHAZADO  base %s/%s -> %s" % (ns, nombre, info["mensaje"]))
+        return
+    clave = secrets.token_urlsafe(24)
+    if motor == "redis":
+        url = "redis://:%s@%s:%d/0" % (clave, host, m["puerto"])
+    else:
+        url = "%s://app:%s@%s:%d/%s" % (m["esquema"], clave, host, m["puerto"], info["base"])
+    cred = {"HOST": host, "PORT": m["puerto"], "NAME": info["base"], "USER": usuario, "PASSWORD": clave,
+            "URL": url}
+    if motor in ("mysql", "mariadb"):
+        cred["ROOT_PASSWORD"] = secrets.token_urlsafe(24)
+    guardar_estado_bases(ns, bases)
+    escribir_json_admin(os.path.join(_carpeta_bases(ns), nombre + ".json"),
+                        {k: cred[k] for k in CLAVES_BASE}, modo=0o640)
+    registrar("CREANDO BASE  %s/%s (%s)" % (ns, nombre, motor))
+    # El manifiesto, con la contrasena, va por la entrada estandar: nunca en argv.
+    r = _kubectl(["apply", "--namespace", ns, "-f", "-"],
+                 json.dumps(manifiestos_base(ns, nombre, motor, cred, persistencia)))
+    if r is None or r.returncode != 0:
+        detalle = "el cluster no respondio" if r is None else (r.stderr or r.stdout).strip()[-300:]
+        info.update(estado="error", mensaje="No se pudo crear la base: %s" % detalle)
+        registrar("ERROR  base %s/%s -> %s" % (ns, nombre, detalle))
+        return
+    info["estado"] = "inicializando"
+
+
+def _mensaje_de_eventos(ns, nombre):
+    r = _kubectl(["get", "events", "--namespace", ns, "--field-selector",
+                  "involvedObject.name=db-%s-0" % nombre, "--output", "json"], limite=30)
+    try:
+        items = json.loads(r.stdout).get("items") or [] if r and r.returncode == 0 else []
+    except ValueError:
+        items = []
+    return str(items[-1].get("message", ""))[:200] if items else ""
+
+
+def reconciliar_bases(cliente, conf, carpeta):
+    """
+    Lleva el cluster al estado que pidio el cliente. No espera: crea, revisa si
+    la base ya esta lista y marca las que se van. Devuelve los eventos que
+    cambian las variables de la aplicacion (para anotarlos en el historial).
+    """
+    ns = conf["namespace"]
+    deseadas = leer_bases_deseadas(carpeta)
+    bases = leer_estado_bases(ns)
+    if deseadas is None:
+        registrar("AVISO  %s -> bases.json no es valido; no se cambia ninguna base" % cliente)
+        return []
+    if not deseadas and not bases:
+        return []
+    antes = json.dumps(bases, sort_keys=True)
+    eventos = []
+    for nombre, deseo in deseadas.items():
+        info = bases.get(nombre)
+        if info is None:
+            if any(b.get("prefijo") == deseo["prefijo"] and b.get("estado") != "eliminando"
+                   for b in bases.values()):
+                continue                       # otra base con ese prefijo aun se esta yendo
+            _crear_base(ns, nombre, deseo, carpeta, bases)
+        elif info.get("estado") in ("creando", "inicializando"):
+            r = _kubectl(["get", "statefulset", "db-" + nombre, "--namespace", ns, "--output", "json"], limite=30)
+            try:
+                listos = int((json.loads(r.stdout).get("status") or {}).get("readyReplicas") or 0) \
+                    if r is not None and r.returncode == 0 else 0
+            except (ValueError, TypeError):
+                listos = 0
+            if listos >= 1:
+                info.update(estado="disponible", mensaje="", lista=iso())
+                registrar("OK  base %s/%s disponible" % (ns, nombre))
+                eventos.append("Base %s disponible: variables inyectadas" % nombre)
+            else:
+                try:
+                    edad = (datetime.datetime.now()
+                            - datetime.datetime.fromisoformat(info.get("desde", ""))).total_seconds()
+                except ValueError:
+                    edad = TIEMPO_BASE + 1
+                if edad > TIEMPO_BASE:
+                    motivo = _mensaje_de_eventos(ns, nombre)
+                    info.update(estado="error", mensaje="El motor no estuvo listo en %d minutos%s"
+                                % (TIEMPO_BASE // 60, (": " + motivo) if motivo else "."))
+                    registrar("ERROR  base %s/%s -> %s" % (ns, nombre, info["mensaje"]))
+    for nombre, info in bases.items():
+        if nombre not in deseadas and info.get("estado") != "eliminando":
+            if info.get("estado") == "disponible":
+                eventos.append("Base %s eliminada" % nombre)
+            info.update(estado="eliminando", desde=iso(), mensaje="")
+            registrar("ELIMINANDO BASE  %s/%s" % (ns, nombre))
+    if json.dumps(bases, sort_keys=True) != antes:
+        guardar_estado_bases(ns, bases)
+    return eventos
+
+
+def eliminar_pendientes(ns):
+    """
+    Borra del cluster las bases marcadas para eliminar. Se llama despues del
+    redespliegue que retira sus variables, para que la aplicacion no quede
+    apuntando a un Secret que ya no existe.
+    """
+    bases = leer_estado_bases(ns)
+    pendientes = [n for n, b in bases.items() if b.get("estado") == "eliminando"]
+    if not pendientes:
+        return
+    for nombre in pendientes:
+        selector = "paas-base=" + nombre
+        r1 = _kubectl(["delete", "statefulset,service,secret", "--namespace", ns, "--selector", selector,
+                       "--wait", "--timeout=120s", "--ignore-not-found"], limite=150)
+        # El volumen no lo borra el StatefulSet: se borra aparte.
+        r2 = _kubectl(["delete", "pvc", "--namespace", ns, "--selector", selector,
+                       "--wait", "--timeout=120s", "--ignore-not-found"], limite=150)
+        quedan = _kubectl(["get", "statefulset,service,secret,pvc", "--namespace", ns,
+                           "--selector", selector, "--output", "name"], limite=30)
+        if (r1 is None or r2 is None or quedan is None or r1.returncode or r2.returncode
+                or quedan.returncode or quedan.stdout.strip()):
+            bases[nombre]["mensaje"] = "Quedan recursos por borrar; se reintentara."
+            registrar("AVISO  base %s/%s -> no se termino de eliminar" % (ns, nombre))
+            continue
+        del bases[nombre]
+        try:
+            os.remove(os.path.join(_carpeta_bases(ns), nombre + ".json"))
+        except FileNotFoundError:
+            pass
+        registrar("OK  base %s/%s eliminada con su volumen y su Secret" % (ns, nombre))
+    guardar_estado_bases(ns, bases)
 
 
 def desplegar(cliente, conf, ruta, entrada=None, forzar=False):
@@ -1309,6 +1864,7 @@ def desplegar(cliente, conf, ruta, entrada=None, forzar=False):
     if errores:
         return rechazar("La configuracion no tiene el formato de la plataforma.", errores)
     entrada["imagen"] = "%s:%s" % (d["image"]["repository"], d["image"]["tag"])
+    entrada["app"] = d["appName"]
     fallas = validar_contra_plan(cliente, d)
     if fallas:
         return rechazar("La configuracion no cumple el plan.", fallas)
@@ -1316,9 +1872,14 @@ def desplegar(cliente, conf, ruta, entrada=None, forzar=False):
     # Dominios: el panel ya aviso, pero puede ser evadido. Aqui se decide.
     hosts, errores = dominios_de(d)
     ajenos = dominios_ajenos(hosts, ns)
-    if errores or ajenos:
+    registro = leer_registro_dominios()
+    propios_de_otro_servicio = [h for h in hosts if registro.get(h, {}).get("inquilino") == ns
+                                and (registro[h].get("app") or registro[h].get("previa"))]
+    if errores or ajenos or propios_de_otro_servicio:
         return rechazar("Un dominio de la configuracion no esta disponible.",
-                        errores + ["%s ya esta asignado a otro cliente" % h for h in ajenos])
+                        errores + ["%s ya esta asignado a otro cliente" % h for h in ajenos]
+                        + ["%s lo usa otra aplicacion de su proyecto (catalogo o vista previa)" % h
+                           for h in propios_de_otro_servicio])
 
     # Desde GitHub: la etiqueta MARCA_GIT se sustituye por la del commit construido.
     carpeta_build = os.path.join(os.path.dirname(ruta), "build")
@@ -1346,16 +1907,16 @@ def desplegar(cliente, conf, ruta, entrada=None, forzar=False):
     fd, values_helm = tempfile.mkstemp(prefix="paas-values-", suffix=".yaml")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(generar_values(d))
+            fh.write(generar_values(d, bases_inyectadas(ns)))
         cmd = [
             "helm", "upgrade", "--install", release, CHART,
             "--namespace", ns,
             "--values", values_helm,
-            "--atomic", "--timeout", "3m",
+            "--atomic", "--timeout", "5m",
         ]
         registrar("DESPLEGANDO  %s  (release %s en %s)" % (cliente, release, ns))
         try:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=240)
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=360)
         except subprocess.TimeoutExpired:
             registrar("ERROR  %s -> helm excedio el tiempo limite" % cliente)
             entrada["motivo"] = "El despliegue excedio el tiempo limite."
@@ -1379,6 +1940,15 @@ def desplegar(cliente, conf, ruta, entrada=None, forzar=False):
     detalle = (r.stderr or r.stdout).strip().splitlines()
     registrar("ERROR  %s -> %s" % (cliente, detalle[-1] if detalle else "fallo desconocido"))
     entrada["motivo"] = "Helm no pudo aplicar el despliegue."
+    texto_error = " ".join(detalle).lower()
+    # --atomic espera a que los pods esten listos: si la sonda de disponibilidad
+    # nunca pasa, Helm agota el tiempo y vuelve a la version anterior.
+    if any(x in texto_error for x in ("timed out waiting for the condition", "deadline exceeded",
+                                      "timed out waiting", "context deadline")):
+        salud = d["salud"]
+        entrada["motivo"] = ("La aplicación no pasó la comprobación de salud (%s en el puerto %d) a "
+                             "tiempo; se mantuvo la versión anterior."
+                             % (salud["ruta"], salud["puerto"] or d["containerPort"]))
     entrada["detalle"] = [linea[:200] for linea in detalle[-12:]]
     return False
 
@@ -1393,6 +1963,8 @@ def main():
 
     estado = cargar_estado()
     sembrar_dominios()
+    for cliente in CLIENTES:
+        cancelar_pendientes(os.path.join(RAIZ, cliente))
     if vaciar_almacen():
         registrar("Almacen de imagenes de construccion limpio")
 
@@ -1403,6 +1975,190 @@ def main():
             except Exception as err:
                 registrar("ERROR  %s -> fallo inesperado del servicio: %s" % (cliente, err))
         time.sleep(INTERVALO)
+
+
+def cancelar_pendientes(carpeta):
+    """
+    Un despliegue "en curso" que encuentra el servicio al arrancar se corto a
+    medias (reinicio del servicio o del servidor): queda como cancelado.
+    """
+    if not os.path.isdir(carpeta):
+        return
+    for x in leer_historial(carpeta):
+        if x.get("estado") == "en_curso" and x.get("id"):
+            x.update(estado="cancelado", fin=iso(),
+                     motivo="El servicio de despliegue se reinicio antes de terminar.")
+            anotar(carpeta, x)
+
+
+# ------------------------------------------------------------ reversion
+# El panel deja revertir.json en la carpeta del cliente con la revision de
+# Helm a la que quiere volver. El namespace y el release salen de CLIENTES por
+# la carpeta en la que esta el archivo: nada de lo que escribe el cliente
+# decide sobre que inquilino se actua.
+def _helm_json(args, limite=60):
+    try:
+        r = subprocess.run(["helm"] + args + ["--output", "json"], capture_output=True,
+                           text=True, timeout=limite)
+    except subprocess.TimeoutExpired:
+        raise ValueError("Helm no respondio a tiempo")
+    if r.returncode != 0:
+        raise ValueError("Helm no pudo consultar el release")
+    try:
+        return json.loads(r.stdout or "null")
+    except ValueError:
+        raise ValueError("Helm devolvio una respuesta no valida")
+
+
+def _values_como_cliente(v):
+    """Lo que devuelve `helm get values` con la forma de interpretar_values."""
+    if not isinstance(v, dict):
+        raise ValueError("los valores de la revision no son validos")
+    texto = generar_values({
+        "appName": str(v["appName"]),
+        "image": {"repository": str(v["image"]["repository"]), "tag": str(v["image"]["tag"]),
+                  "pullPolicy": str(v["image"].get("pullPolicy", "IfNotPresent"))},
+        "replicaCount": int(v["replicaCount"]),
+        "autoscaling": {k: (bool(v["autoscaling"][k]) if k == "enabled" else int(v["autoscaling"][k]))
+                        for k in ("enabled", "minReplicas", "maxReplicas", "targetCPU")},
+        "env": [{"name": str(e["name"]), "value": str(e["value"])} for e in (v.get("env") or [])],
+        "containerPort": int(v["containerPort"]),
+        "dominio": {"base": str(v["dominio"]["base"]), "propio": str(v["dominio"].get("propio") or ""),
+                    "tls": bool(v["dominio"].get("tls")), "emisor": str(v["dominio"].get("emisor") or "")},
+        "rateLimit": {"enabled": True,
+                      "peticionesPorMinuto": int(v["rateLimit"]["peticionesPorMinuto"]),
+                      "conexionesSimultaneas": int(v["rateLimit"]["conexionesSimultaneas"])},
+        # Las revisiones anteriores a la comprobacion de salud no la traen.
+        "salud": {"ruta": str((v.get("salud") or {}).get("ruta") or "/"),
+                  "puerto": int((v.get("salud") or {}).get("puerto") or 0)},
+    })
+    # Se pasa por el mismo analizador que el archivo del cliente.
+    d, errores = interpretar_values(texto)
+    if errores:
+        raise ValueError("; ".join(errores))
+    return d
+
+
+def revertir(cliente, conf, carpeta, revision, entrada):
+    """helm rollback a una revision anterior que estuvo activa, con las mismas comprobaciones."""
+    ns, release = conf["namespace"], conf["release"]
+
+    def rechazar(motivo, detalle=None):
+        registrar("RECHAZADO  %s -> reversion: %s" % (cliente, motivo))
+        entrada["motivo"] = motivo
+        if detalle:
+            entrada["detalle"] = [str(x)[:200] for x in detalle[-12:]]
+        return False
+
+    try:
+        historia = _helm_json(["history", release, "--namespace", ns, "--max", "50"])
+        revisiones = {int(x["revision"]): x for x in historia or [] if isinstance(x, dict)}
+    except (ValueError, KeyError, TypeError) as err:
+        return rechazar("No se pudo leer el historial del release.", [str(err)])
+    actual = max((r for r, x in revisiones.items() if x.get("status") == "deployed"), default=None)
+    entrada["desde"] = actual
+    destino = revisiones.get(revision)
+    if destino is None:
+        return rechazar("La revision %d no existe en el historial de su aplicacion." % revision)
+    if revision == actual:
+        return rechazar("La revision %d ya es la activa." % revision)
+    if destino.get("status") not in ("superseded", "deployed"):
+        return rechazar("La revision %d nunca estuvo activa (%s)." % (revision, destino.get("status")))
+
+    # Desde que se desplego esa revision pueden haber cambiado el plan, los
+    # dominios de otros clientes o la propiedad de las imagenes: se revisa
+    # como si fuera un despliegue nuevo.
+    try:
+        valores = _helm_json(["get", "values", release, "--namespace", ns, "--revision", str(revision)])
+        d = _values_como_cliente(valores)
+    except (ValueError, KeyError, TypeError) as err:
+        return rechazar("No se pudieron leer los valores de la revision %d." % revision, [str(err)])
+    # Las variables de una base que ya se elimino apuntarian a un Secret que no
+    # existe y los pods no arrancarian.
+    vigentes = {b["secreto"] for b in bases_inyectadas(ns)}
+    usadas = [b.get("secreto") for b in (valores.get("basesDeDatos") or []) if isinstance(b, dict)]
+    faltan = [str(x)[3:] for x in usadas if x not in vigentes]
+    if faltan:
+        return rechazar("La revision %d usa bases de datos que ya no existen." % revision,
+                        ["base %s eliminada" % n for n in faltan])
+    entrada.update(imagen="%s:%s" % (d["image"]["repository"], d["image"]["tag"]), app=d["appName"])
+    fallas = validar_contra_plan(cliente, d)
+    hosts, errores = dominios_de(d)
+    ajenos = dominios_ajenos(hosts, ns)
+    if fallas or errores or ajenos:
+        return rechazar("La revision %d ya no cumple las reglas de la plataforma." % revision,
+                        fallas + errores + ["%s ya esta asignado a otro cliente" % h for h in ajenos])
+
+    registrar("REVIRTIENDO  %s  (release %s en %s: %s -> %d)" % (cliente, release, ns, actual, revision))
+    try:
+        r = subprocess.run(["helm", "rollback", release, str(revision), "--namespace", ns,
+                            "--wait", "--timeout", "3m"], capture_output=True, text=True, timeout=240)
+    except subprocess.TimeoutExpired:
+        return rechazar("La reversion excedio el tiempo limite.")
+    if r.returncode != 0:
+        return rechazar("Helm no pudo revertir.", (r.stderr or r.stdout).strip().splitlines())
+    try:
+        nueva = max(int(x["revision"]) for x in _helm_json(["history", release, "--namespace", ns,
+                                                             "--max", "5"]))
+        entrada["revision"] = str(nueva)
+    except (ValueError, KeyError, TypeError):
+        pass
+    reservar_dominios(hosts, ns)
+    registrar("OK  %s revertido a la revision %d" % (cliente, revision))
+    return True
+
+
+# Quien hizo la accion en el panel. El panel escribe actor.json en la carpeta
+# del cliente antes de cada cambio; aqui se lee sin seguir enlaces, con tope y
+# validado, y solo si es reciente. Es informativo (el historial dice "por X"):
+# no decide permisos, que ya aplico el panel.
+SEGURO_ACTOR = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._\-]{0,62}$")
+
+
+def actor_de(carpeta, maximo_segundos=86400):
+    datos = leer_json(os.path.join(carpeta, "actor.json"), 4096)
+    if not isinstance(datos, dict) or not SEGURO_ACTOR.match(str(datos.get("usuario", ""))):
+        return None
+    try:
+        fecha = datetime.datetime.fromisoformat(str(datos.get("fecha")))
+    except ValueError:
+        return None
+    if abs((datetime.datetime.now() - fecha).total_seconds()) > maximo_segundos:
+        return None
+    return datos["usuario"]
+
+
+def atender_reversion(cliente, conf, carpeta):
+    ruta = os.path.join(carpeta, "revertir.json")
+    if not os.path.lexists(ruta):
+        return
+    pedido = leer_json(ruta, 4096)
+    try:
+        os.remove(ruta)
+    except OSError as err:
+        registrar("No se pudo retirar la solicitud de reversion de %s: %s" % (cliente, err))
+        return
+    revision = pedido.get("revision") if isinstance(pedido, dict) else None
+    entrada = {"id": datetime.datetime.now().strftime("%Y%m%d%H%M%S%f"), "inicio": iso(),
+               "estado": "en_curso", "tipo": "reversion", "origen": "Reversion"}
+    actor = actor_de(carpeta)
+    if actor:
+        entrada["usuario"] = actor
+    if not isinstance(revision, int) or isinstance(revision, bool) or not 1 <= revision <= 100000:
+        registrar("RECHAZADO  %s -> solicitud de reversion no valida" % cliente)
+        entrada.update(estado="error", fin=iso(), duracion=0,
+                       motivo="La solicitud de reversion no es valida.")
+        anotar(carpeta, entrada)
+        return
+    entrada["hacia"] = revision
+    entrada["origen"] = "Reversion a la revision %d" % revision
+    anotar(carpeta, entrada)
+    t0 = time.time()
+    ok = revertir(cliente, conf, carpeta, revision, entrada)
+    if entrada.get("desde") is not None:
+        entrada["origen"] = "Reversion de la revision %s a la %d" % (entrada["desde"], revision)
+    entrada.update(estado="ok" if ok else "error", fin=iso(), duracion=int(round(time.time() - t0)))
+    anotar(carpeta, entrada)
 
 
 def sembrar_dominios():
@@ -1445,6 +2201,28 @@ def sembrar_dominios():
 
 def atender(cliente, conf, estado):
     """Revisa un cliente y lo despliega si cambio o pidio redesplegar."""
+    carpeta = os.path.join(RAIZ, cliente)
+    eventos = reconciliar_bases(cliente, conf, carpeta) if os.path.isdir(carpeta) else []
+    try:
+        _atender(cliente, conf, estado, eventos)
+    finally:
+        eliminar_pendientes(conf["namespace"])
+    # Vistas previas de los pull requests: despues de produccion, y a lo sumo
+    # una construccion por vuelta para no frenar al resto de los clientes.
+    if previas is not None and os.path.isdir(carpeta):
+        try:
+            previas.atender(sys.modules[__name__], cliente, conf)
+        except Exception as err:
+            registrar("ERROR  %s -> vistas previas: %s" % (cliente, err))
+    # Aplicaciones del catalogo: un despliegue por vuelta como mucho.
+    if catalogo is not None and os.path.isdir(carpeta):
+        try:
+            catalogo.atender(sys.modules[__name__], cliente, conf)
+        except Exception as err:
+            registrar("ERROR  %s -> catalogo: %s" % (cliente, err))
+
+
+def _atender(cliente, conf, estado, eventos):
     ruta = os.path.join(RAIZ, cliente, "values.yaml")
     if not os.path.exists(ruta):
         return
@@ -1452,10 +2230,19 @@ def atender(cliente, conf, estado):
     if h is None:
         return
     carpeta = os.path.dirname(ruta)
+    atender_reversion(cliente, conf, carpeta)
     # Conectar otro repositorio o cambiar la rama tambien es un cambio.
     h_repo = huella(os.path.join(carpeta, "repositorio.json"))
     if h_repo:
         h = hashlib.sha256((h + h_repo).encode()).hexdigest()
+    # Aprobar el Dockerfile propuesto tambien: dispara la construccion.
+    h_aprobado = huella(os.path.join(carpeta, "dockerfile-aprobado.json"))
+    if h_aprobado:
+        h = hashlib.sha256((h + h_aprobado).encode()).hexdigest()
+    # Y una base que pasa a disponible o se elimina: cambian las variables.
+    inyectadas = bases_inyectadas(conf["namespace"])
+    if inyectadas:
+        h = hashlib.sha256((h + json.dumps(inyectadas, sort_keys=True)).encode()).hexdigest()
 
     # El panel deja esta marca cuando el cliente pulsa "Redesplegar".
     marca = os.path.join(carpeta, "redesplegar")
@@ -1494,16 +2281,24 @@ def atender(cliente, conf, estado):
         "estado": "en_curso",
         "origen": ("Redespliegue manual" if manual
                    else "Nuevo commit en %s" % nuevo[1] if nuevo
+                   else "; ".join(eventos) if eventos
                    else "Primera lectura" if primera else "Cambio de configuracion"),
         "imagen": imagen_de(ruta),
     }
     if nuevo:
         entrada["commit"] = nuevo[0][:7]
+        entrada["usuario"] = "GitHub"
+    elif not primera or manual:
+        actor = actor_de(carpeta)
+        if actor:
+            entrada["usuario"] = actor
     anotar(carpeta, entrada)
     t0 = time.time()
     ok = desplegar(cliente, conf, ruta, entrada, forzar=manual)
-    entrada.update(estado="ok" if ok else "error", fin=iso(),
-                   duracion=int(round(time.time() - t0)))
+    # "esperando": falta que el cliente apruebe el Dockerfile propuesto. No es
+    # un fallo, y nada se construyo ni se desplego.
+    resultado = "ok" if ok else ("esperando" if entrada.pop("esperando", False) else "error")
+    entrada.update(estado=resultado, fin=iso(), duracion=int(round(time.time() - t0)))
     anotar(carpeta, entrada)
 
     estado[cliente] = {

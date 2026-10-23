@@ -1,0 +1,10 @@
+[Unit]
+Description=Revisa cada minuto si hay que avisar a algun inquilino
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

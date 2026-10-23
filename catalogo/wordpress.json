@@ -1,0 +1,46 @@
+{
+  "id": "wordpress",
+  "nombre": "WordPress",
+  "categoria": "contenido",
+  "icono": "wordpress",
+  "descripcion": "Sitio o blog con editor visual. La plataforma crea su base MariaDB y la conecta sola.",
+  "imagen": "wordpress:6.6-apache",
+  "puerto": 80,
+  "salud": "/",
+  "env": [
+    {
+      "nombre": "WORDPRESS_DB_HOST",
+      "desde_base": "HOST"
+    },
+    {
+      "nombre": "WORDPRESS_DB_USER",
+      "desde_base": "USER"
+    },
+    {
+      "nombre": "WORDPRESS_DB_PASSWORD",
+      "desde_base": "PASSWORD"
+    },
+    {
+      "nombre": "WORDPRESS_DB_NAME",
+      "desde_base": "NAME"
+    }
+  ],
+  "volumen": {
+    "ruta": "/var/www/html",
+    "tamano": "1Gi"
+  },
+  "base": {
+    "motor": "mariadb"
+  },
+  "recursos": {
+    "requests": {
+      "cpu": "100m",
+      "memory": "128Mi"
+    },
+    "limits": {
+      "cpu": "500m",
+      "memory": "384Mi"
+    }
+  },
+  "notas": "Al abrir la direccion por primera vez, WordPress le pide crear su usuario administrador."
+}

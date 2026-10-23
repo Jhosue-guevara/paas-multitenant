@@ -1,0 +1,23 @@
+[Unit]
+Description=Tareas programadas del PaaS (reconcilia los CronJob de cada cliente)
+After=network-online.target minikube.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=paas-admin
+Group=paas-admin
+Environment=HOME=/opt/paas
+Environment=KUBECONFIG=/opt/paas/.kube/config
+Environment=PAAS_CLIENTES=/opt/paas/clientes
+Environment=PAAS_TAREAS=/opt/paas/tareas
+Environment=PAAS_ZONA_TAREAS=America/El_Salvador
+ExecStart=/usr/bin/python3 /opt/paas/tareas.py
+TimeoutStartSec=120
+
+# Solo escribe su estado y retira ejecutar.json de la carpeta del cliente.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/opt/paas/tareas /opt/paas/clientes
