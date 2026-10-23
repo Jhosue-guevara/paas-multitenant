@@ -319,6 +319,8 @@ estado real en la zona del administrador:
 
 ```
 /opt/paas/bases/                 2750  paas-admin:paas-cliente   setgid: lo nuevo hereda el grupo
+                                                                 (igual: /opt/paas/tareas y /opt/paas/catalogo-estado;
+                                                                 el panel lee con SupplementaryGroups=paas-cliente)
 └── <namespace>/
     ├── estado.json               640  creando | inicializando | disponible | error | eliminando
     └── <base>.json               640  credenciales, solo para mostrarlas en el panel

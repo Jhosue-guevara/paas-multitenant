@@ -111,10 +111,10 @@ if [ "$cambio_admin" -eq 1 ]; then
   done
   # Estado que el panel solo lee: 755/644, o 2750 con grupo paas-cliente
   # cuando guarda credenciales o salidas que no deben ver otros usuarios.
-  for d in previas facturacion alertas deteccion llaves catalogo catalogo-estado; do
+  for d in previas facturacion alertas deteccion llaves catalogo; do
     install -d -o paas-admin -g paas-admin -m 755 "$DESTINO_ADMIN/$d"
   done
-  for d in bases tareas; do
+  for d in bases tareas catalogo-estado; do
     install -d -o paas-admin -g paas-cliente -m 2750 "$DESTINO_ADMIN/$d"
   done
   if systemctl is-enabled --quiet paas-watcher 2>/dev/null; then

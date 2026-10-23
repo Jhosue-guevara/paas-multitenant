@@ -47,14 +47,20 @@ ok "usuario paas-lectura, grupos paas-lectura y paas-registros; paas-cliente en 
 paso "Carpetas"
 install -d -o paas-lectura -g paas-registros -m 750 /opt/paas-lectura
 install -o paas-lectura -g paas-registros -m 750 panel/registros.py /opt/paas-lectura/registros.py
-for d in previas facturacion alertas deteccion llaves catalogo catalogo-estado; do
+for d in previas facturacion alertas deteccion llaves catalogo; do
   install -d -o paas-admin -g paas-admin -m 755 "/opt/paas/$d"
 done
 for f in catalogo/*.json; do
   install -o paas-admin -g paas-admin -m 644 "$f" "/opt/paas/catalogo/$(basename "$f")"
 done
-for d in bases tareas; do
+# Estado con credenciales o salidas: solo paas-admin escribe y solo el grupo
+# paas-cliente lee. El panel recibe ese grupo con SupplementaryGroups en su unidad.
+# El setgid hace que lo que creen el watcher y los servicios herede el grupo; lo
+# que ya existia con otro grupo se corrige aqui.
+for d in bases tareas catalogo-estado; do
   install -d -o paas-admin -g paas-cliente -m 2750 "/opt/paas/$d"
+  chgrp -R paas-cliente "/opt/paas/$d"
+  find "/opt/paas/$d" -type d -exec chmod 2750 {} +
 done
 ok "/opt/paas-lectura, las carpetas de estado y las definiciones del catalogo"
 

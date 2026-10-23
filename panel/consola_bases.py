@@ -12,6 +12,7 @@ nombre de una base de otro inquilino llegan a leer un archivo ajeno.
 """
 
 import os
+import sys
 import re
 import json
 import html
@@ -58,6 +59,11 @@ def _ns(perfil):
     return ns
 
 
+def _registrar(ruta, motivo):
+    """El cliente ve un mensaje general; el motivo real queda en la bitacora del panel."""
+    print("[bases de datos] %s: %s" % (ruta, motivo), file=sys.stderr, flush=True)
+
+
 def _leer(ruta, maximo=256 * 1024):
     """Bytes del archivo, None si no existe. Sin seguir enlaces y con tope de tamaño."""
     banderas = (os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
@@ -66,11 +72,13 @@ def _leer(ruta, maximo=256 * 1024):
         fd = os.open(ruta, banderas)
     except FileNotFoundError:
         return None
-    except OSError:
+    except OSError as err:
+        _registrar(ruta, "no se pudo abrir (%s)" % (err.strerror or err))
         raise ErrorLectura("No se pudo leer el estado de las bases.")
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_size > maximo:
+            _registrar(ruta, "no es un archivo regular o supera %d bytes" % maximo)
             raise ErrorLectura("El estado de las bases no es válido.")
         return os.read(fd, maximo + 1)
     finally:
@@ -83,7 +91,8 @@ def _json(ruta, maximo=256 * 1024):
         return None
     try:
         return json.loads(datos.decode("utf-8"))
-    except ValueError:
+    except ValueError as err:
+        _registrar(ruta, "JSON dañado (%s)" % err)
         raise ErrorLectura("El estado de las bases está dañado.")
 
 
@@ -122,9 +131,17 @@ def _env_del_cliente(perfil):
 def listado(perfil):
     """Las bases del cliente con su estado: lo deseado cruzado con lo real."""
     ns = _ns(perfil)
-    real = estado_real(ns)
+    pedidas = deseadas(perfil)
+    try:
+        real = estado_real(ns)
+    except ErrorLectura:
+        # Sin bases pedidas no hace falta el estado real: la pantalla muestra el
+        # estado vacio con el formulario para crear (el motivo ya quedo registrado).
+        if not pedidas:
+            return []
+        raise
     filas, vistas = [], set()
-    for b in deseadas(perfil):
+    for b in pedidas:
         nombre = b["nombre"]
         vistas.add(nombre)
         info = dict(real.get(nombre) or {})

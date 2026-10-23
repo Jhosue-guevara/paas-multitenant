@@ -10,6 +10,7 @@ namespace, y readyReplicas lo decide la prueba.
 import json
 import os
 import re
+import shutil
 import tempfile
 import types
 import unittest
@@ -415,3 +416,53 @@ class Salud(WatcherBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EstadoIlegibleDelPanel(unittest.TestCase):
+    """Sin poder leer el estado: el motivo queda en la bitacora y, sin bases pedidas, estado vacio."""
+
+    def setUp(self):
+        import io
+        import contextlib
+        self.io, self.contextlib = io, contextlib
+        self.b = cargar("consola_bases")
+        self.tmp = tempfile.mkdtemp(prefix="paas-bases-ilegible-")
+        self.b.BASES = os.path.join(self.tmp, "bases")
+        os.makedirs(os.path.join(self.b.BASES, "almacenes-siman"))
+        with open(os.path.join(self.b.BASES, "almacenes-siman", "estado.json"), "w") as fh:
+            fh.write("{}")
+        self.archivo = os.path.join(self.tmp, "values.yaml")
+        open(self.archivo, "w").close()
+        self.perfil = {"usuario": "b", "namespace": "almacenes-siman", "archivo": self.archivo, "csrf": "x",
+                       "base": "/proyectos/tienda-siman"}
+        abrir = os.open
+
+        def sin_permiso(ruta, *a, **k):
+            if str(ruta).endswith("estado.json"):
+                raise PermissionError(13, "Permission denied")
+            return abrir(ruta, *a, **k)
+        self.b.os.open = sin_permiso
+        self.addCleanup(setattr, self.b.os, "open", abrir)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def _vista(self):
+        salida = self.io.StringIO()
+        with self.contextlib.redirect_stderr(salida):
+            html = self.b.vista_bases(self.perfil, {}, {})
+        return html, salida.getvalue()
+
+    def test_sin_bases_muestra_el_estado_vacio_y_registra_el_motivo(self):
+        html, bitacora = self._vista()
+        self.assertNotIn("No se pudo leer el estado de las bases", html)
+        self.assertIn('action="/proyectos/tienda-siman/bases"', html, "falta el formulario para crear")
+        self.assertIn("estado.json", bitacora)
+        self.assertIn("Permission denied", bitacora)
+
+    def test_con_bases_pedidas_el_fallo_se_muestra_y_se_registra(self):
+        with open(os.path.join(self.tmp, "bases.json"), "w", encoding="utf-8") as fh:
+            json.dump({"bases": [{"nombre": "inventario", "motor": "postgresql", "prefijo": "DB"}]}, fh)
+        html, bitacora = self._vista()
+        self.assertIn("No se pudo leer el estado de las bases", html)
+        self.assertIn("Permission denied", bitacora)

@@ -74,5 +74,6 @@ nada; si algo falla, se reintenta.
 
 `catalogo.py` va junto al watcher y junto al panel (lo importan los dos) y `consola_catalogo.py`
 junto al panel. Hay que copiar `catalogo/*.json` a `/opt/paas/catalogo/` (644) y crear
-`/opt/paas/catalogo-estado` (755, paas-admin). El chart agrega `templates/pvc.yaml` y las claves
+`/opt/paas/catalogo-estado` (2750, paas-admin:paas-cliente; el panel lee con el grupo
+paas-cliente que le da `SupplementaryGroups` en su unidad). El chart agrega `templates/pvc.yaml` y las claves
 `envSecretos` y `volumen`; producción no cambia porque vienen vacías.

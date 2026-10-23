@@ -7,6 +7,10 @@ Wants=network-online.target
 Type=simple
 User=paas-cliente
 Group=paas-edicion
+# El grupo principal de paas-cliente no entra solo cuando Group= es otro: hace
+# falta para leer el estado que el administrador comparte con 2750 paas-cliente
+# (/opt/paas/bases, /opt/paas/tareas, credenciales del catalogo).
+SupplementaryGroups=paas-cliente
 Environment=PAAS_BASE=/var/lib/paas-web
 Environment=PAAS_PUERTO=8088
 Environment=PAAS_EMISOR_TLS=paas-autofirmado
