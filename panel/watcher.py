@@ -43,7 +43,12 @@ SEGURO_DOMINIO = re.compile(r"^[a-z0-9]([a-z0-9.\-]{0,61}[a-z0-9])?$")
 SEGURO_NOMBRE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._\-]{0,62}$")
 SEGURO_IMAGEN = re.compile(r"^[a-z0-9]([a-z0-9._/\-]{0,126})$")
 SEGURO_VAR = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
-EMISOR_TLS = os.environ.get("PAAS_EMISOR_TLS", "letsencrypt-prod")
+# Emisor de certificados: lo elige el cliente en dominio.emisor, pero solo
+# entre los ClusterIssuer que la plataforma ofrece (son de todo el cluster).
+# Si el campo viene vacio se usa el emisor por defecto.
+EMISOR_TLS = os.environ.get("PAAS_EMISOR_TLS", "paas-autofirmado")
+EMISORES_TLS = {e.strip() for e in os.environ.get("PAAS_EMISORES_TLS", EMISOR_TLS).split(",")
+                if e.strip()} | {EMISOR_TLS}
 KUBECTL = os.environ.get("PAAS_KUBECTL", "kubectl")
 
 
@@ -453,12 +458,22 @@ def validar_contra_plan(cliente, d):
     if imagen_de_otro_inquilino(d["image"]["repository"], namespace):
         fallas.append("la imagen %s no fue construida para este cliente; las imagenes de la "
                       "plataforma deben empezar por paas/%s/" % (d["image"]["repository"][:80], namespace))
+    emisor = d["dominio"]["emisor"]
+    if d["dominio"]["tls"] and emisor and emisor not in EMISORES_TLS:
+        fallas.append("el emisor de certificados '%s' no esta disponible; use %s"
+                      % (emisor[:60], ", ".join(sorted(EMISORES_TLS))))
     if len(d["env"]) > 12:
         fallas.append("mas de 12 variables de entorno")
     for v in d["env"]:
         if not SEGURO_VAR.match(v["name"]) or len(v["value"]) > 512:
             fallas.append("variable de entorno no valida: %s" % v["name"][:30])
     return fallas
+
+
+def emisor_de(dom):
+    """El emisor del cliente si la plataforma lo ofrece; si no, el de por defecto.
+    Sin TLS el chart no lo usa, asi que ahi un valor desconocido no se rechaza."""
+    return dom["emisor"] if dom["emisor"] in EMISORES_TLS else EMISOR_TLS
 
 
 def generar_values(d):
@@ -488,7 +503,7 @@ def generar_values(d):
           "  base: %s" % j(DOMINIO_BASE),
           "  propio: %s" % j(dom["propio"].lower()),
           "  tls: %s" % ("true" if dom["tls"] else "false"),
-          "  emisor: %s" % j(EMISOR_TLS),
+          "  emisor: %s" % j(emisor_de(dom)),
           "rateLimit:",
           "  enabled: true",
           "  peticionesPorMinuto: %d" % r["peticionesPorMinuto"],

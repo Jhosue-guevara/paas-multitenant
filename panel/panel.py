@@ -37,6 +37,10 @@ DOMINIO_BASE = os.environ.get("PAAS_DOMINIO_BASE", "paas.local")
 # Lo escribe solo el watcher (paas-admin). El panel lo lee para avisar antes
 # de guardar; el watcher vuelve a comprobarlo porque el panel puede evadirse.
 REGISTRO_DOMINIOS = os.environ.get("PAAS_DOMINIOS", "/opt/paas/dominios.json")
+# Las mismas variables que el watcher: el emisor por defecto y los que se ofrecen.
+EMISOR_TLS = os.environ.get("PAAS_EMISOR_TLS", "paas-autofirmado")
+EMISORES_TLS = {e.strip() for e in os.environ.get("PAAS_EMISORES_TLS", EMISOR_TLS).split(",")
+                if e.strip()} | {EMISOR_TLS}
 
 
 # Las imagenes que construye la plataforma se cargan en los nodos como
@@ -361,7 +365,7 @@ def valores_por_defecto():
     return {
         "appName": "mi-web-service", "repository": "nginx", "tag": "alpine",
         "replicaCount": 2, "autoscaling": True, "minReplicas": 2,
-        "maxReplicas": 3, "targetCPU": 70, "dominioPropio": "", "tls": False,
+        "maxReplicas": 3, "targetCPU": 70, "dominioPropio": "", "tls": False, "emisor": EMISOR_TLS,
         "containerPort": 80, "rpm": 300, "conexiones": 10, "env": [],
     }
 
@@ -382,6 +386,7 @@ def leer_valores(ruta):
     d["repository"] = buscar("repository", d["repository"])
     d["tag"] = buscar("tag", d["tag"])
     d["dominioPropio"] = buscar("propio", d["dominioPropio"]).strip('"')
+    d["emisor"] = buscar("emisor", d["emisor"]).strip('"')
     d["tls"] = re.search(r"^\s*tls:\s*true", texto, re.M) is not None
     for k in ("replicaCount", "minReplicas", "maxReplicas", "targetCPU", "containerPort"):
         try:
@@ -433,7 +438,11 @@ def escribir_valores(ruta, d, cliente):
           "  base: %s" % json.dumps(DOMINIO_BASE),
           "  propio: %s" % json.dumps(d.get("dominioPropio", "")),
           "  tls: %s" % ("true" if d.get("tls") else "false"),
-          '  emisor: "letsencrypt-prod"', "",
+          # Los formularios no muestran el emisor: uno que la plataforma ya no
+          # ofrece (como el letsencrypt-prod que se escribia antes) pasa al de
+          # por defecto al guardar. El editor YAML lo rechaza antes con un aviso.
+          "  emisor: %s" % json.dumps(d.get("emisor") if d.get("emisor") in EMISORES_TLS
+                                      else EMISOR_TLS), "",
           "rateLimit:", "  enabled: true",
           "  peticionesPorMinuto: %d" % d["rpm"],
           "  conexionesSimultaneas: %d" % d["conexiones"], ""]
@@ -483,6 +492,10 @@ def validar_yaml_crudo(texto, plan):
             errores.append("El dominio propio no tiene un formato valido.")
         elif propio == DOMINIO_BASE or propio.endswith("." + DOMINIO_BASE):
             errores.append("No puede usar un subdominio de la plataforma como dominio propio.")
+
+    if d.get("tls") and d.get("emisor") not in EMISORES_TLS:
+        errores.append("El emisor de certificados '%s' no esta disponible; use %s."
+                       % (str(d.get("emisor"))[:60], ", ".join(sorted(EMISORES_TLS))))
 
     for clave, tope, etq in (("maxReplicas", plan["maxReplicas"], "replicas maximas"),
                              ("minReplicas", plan["maxReplicas"], "replicas minimas"),

@@ -9,6 +9,8 @@ User=paas-cliente
 Group=paas-edicion
 Environment=PAAS_BASE=/var/lib/paas-web
 Environment=PAAS_PUERTO=8088
+Environment=PAAS_EMISOR_TLS=paas-autofirmado
+Environment=PAAS_EMISORES_TLS=paas-autofirmado
 ExecStart=/usr/bin/python3 /var/lib/paas-web/panel.py
 Restart=on-failure
 RestartSec=5

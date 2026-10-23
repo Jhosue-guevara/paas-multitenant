@@ -28,7 +28,8 @@ Nunca ve un `Deployment`, nunca entra por SSH, nunca sabe que Kubernetes existe.
 ├── manifiestos/
 │   ├── 01-gobernanza.yaml            Cuotas, límites por defecto y aislamiento
 │   ├── 02-aplicaciones.yaml          Nginx para un cliente, PostgreSQL para el otro
-│   └── 03-excepciones-plataforma.yaml  Puertas para monitoreo e Ingress
+│   ├── 03-excepciones-plataforma.yaml  Puertas para monitoreo e Ingress
+│   └── 04-emisor-autofirmado.yaml      ClusterIssuer de cert-manager para TLS
 ├── dashboards/
 │   └── paas-multitenant.json         Tablero de Grafana filtrado por $namespace
 ├── systemd/              Servicios para que todo arranque solo
@@ -160,7 +161,38 @@ helm install prometheus prometheus-community/kube-prometheus-stack -n monitoring
 kubectl apply -f manifiestos/03-excepciones-plataforma.yaml
 ```
 
-### 4. Usuarios y permisos
+### 4. Certificados
+
+cert-manager emite el certificado de cada Ingress que tiene `dominio.tls: true`. El
+laboratorio no tiene dominio público, así que se usa un emisor autofirmado:
+
+```bash
+helm repo add jetstack https://charts.jetstack.io --force-update
+helm install cert-manager jetstack/cert-manager -n cert-manager --create-namespace \
+  --set crds.enabled=true
+kubectl -n cert-manager rollout status deploy/cert-manager-webhook --timeout=180s
+
+kubectl apply -f manifiestos/04-emisor-autofirmado.yaml
+kubectl get clusterissuer paas-autofirmado     # READY debe ser True
+```
+
+En versiones de cert-manager anteriores a la 1.15 la opción es `--set installCRDs=true`.
+
+Cada cliente elige el emisor en `dominio.emisor` de su `values.yaml`, pero solo entre
+los que ofrece la plataforma. Los define la unidad del watcher (y la del panel, que
+avisa antes de guardar):
+
+```ini
+Environment=PAAS_EMISOR_TLS=paas-autofirmado      # el de por defecto
+Environment=PAAS_EMISORES_TLS=paas-autofirmado    # los permitidos, separados por comas
+```
+
+Un emisor que no está en la lista se rechaza si el cliente activó TLS; sin TLS el chart
+no lo usa y se despliega con el de por defecto. Para ofrecer otro (por ejemplo un
+`letsencrypt-prod` cuando haya dominio público) hay que crear el `ClusterIssuer` y
+añadirlo a `PAAS_EMISORES_TLS` en las dos unidades.
+
+### 5. Usuarios y permisos
 
 ```bash
 sudo useradd -r -m -d /opt/paas -s /usr/sbin/nologin paas-admin
@@ -169,7 +201,7 @@ sudo groupadd -f paas-edicion
 sudo usermod -aG paas-edicion paas-cliente
 ```
 
-### 5. Panel y servicio de despliegue
+### 6. Panel y servicio de despliegue
 
 ```bash
 sudo -u paas-cliente python3 /var/lib/paas-web/panel.py --crear-cliente

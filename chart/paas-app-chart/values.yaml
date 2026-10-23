@@ -28,11 +28,13 @@ containerPort: 80
 #        El subdominio se genera como <appName>.<base>
 # propio opcional: dominio del cliente, previa verificacion
 # tls    emite certificado con cert-manager para ambos nombres
+# emisor ClusterIssuer de cert-manager que firma el certificado
+#        (manifiestos/04-emisor-autofirmado.yaml)
 dominio:
   base: "paas.local"
   propio: ""
   tls: false
-  emisor: "letsencrypt-prod"
+  emisor: "paas-autofirmado"
 
 rateLimit:
   enabled: true

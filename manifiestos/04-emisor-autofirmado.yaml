@@ -1,0 +1,20 @@
+# Emisor de certificados de la plataforma.
+#
+# El laboratorio no tiene un dominio publico, asi que Let's Encrypt no puede
+# validar los nombres *.paas.local. cert-manager firma los certificados con
+# este emisor autofirmado: el trafico va cifrado, pero el navegador avisa que
+# no conoce al emisor.
+#
+# Los Ingress lo piden con la anotacion cert-manager.io/cluster-issuer, que el
+# chart toma de dominio.emisor del values.yaml de cada cliente. El watcher solo
+# acepta los emisores listados en PAAS_EMISORES_TLS (systemd/paas-watcher.service).
+#
+# Requiere cert-manager instalado (ver README, "Certificados").
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: paas-autofirmado
+  labels:
+    gestionado-por: paas
+spec:
+  selfSigned: {}

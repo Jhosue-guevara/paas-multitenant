@@ -10,6 +10,8 @@ Group=paas-admin
 Environment=HOME=/opt/paas
 Environment=KUBECONFIG=/opt/paas/.kube/config
 Environment=PAAS_CHART=/opt/paas/charts/paas-app-chart
+Environment=PAAS_EMISOR_TLS=paas-autofirmado
+Environment=PAAS_EMISORES_TLS=paas-autofirmado
 Environment=PAAS_CLIENTES=/opt/paas/clientes
 ExecStart=/usr/bin/python3 /opt/paas/watcher.py
 Restart=on-failure
