@@ -4419,6 +4419,27 @@ class Manejador(BaseHTTPRequestHandler):
 
 
 # ============================================================ administracion
+GRUPO_EDICION = os.environ.get("PAAS_GRUPO_EDICION", "paas-edicion")
+
+
+def preparar_carpeta_cliente(carpeta):
+    """
+    La carpeta de un cliente nuevo nace 2770 con el grupo paas-edicion: el panel
+    crea archivos en ella y el watcher (paas-admin, miembro del grupo) los lee.
+    """
+    try:
+        os.makedirs(carpeta, exist_ok=True)
+        try:
+            import grp
+            os.chown(carpeta, -1, grp.getgrnam(GRUPO_EDICION).gr_gid)
+        except (ImportError, KeyError):
+            pass
+        os.chmod(carpeta, 0o2770)
+    except OSError as err:
+        print("  AVISO: no se pudo preparar %s (%s). Ejecute scripts/activar-servicios.sh como root."
+              % (carpeta, err.strerror or err))
+
+
 def crear_cliente():
     import getpass
     reg = cargar_registro()
@@ -4451,6 +4472,7 @@ def crear_cliente():
         "creado": datetime.datetime.now().isoformat(timespec="seconds"),
     }
     guardar_registro(reg)
+    preparar_carpeta_cliente(os.path.dirname(archivo))
     print("\n  Cliente '%s' registrado en %s" % (usuario, REGISTRO))
 
 

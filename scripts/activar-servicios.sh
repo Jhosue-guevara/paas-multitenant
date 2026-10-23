@@ -44,6 +44,9 @@ id -nG paas-cliente | grep -qw paas-registros || usermod -aG paas-registros paas
 # El watcher y los servicios (paas-admin) leen lo que el panel deja en la carpeta
 # de cada cliente (bases.json, tareas.json, ...), escrito con grupo paas-edicion.
 id -nG paas-admin | grep -qw paas-edicion || usermod -aG paas-edicion paas-admin
+# Y a la inversa: el watcher pone el grupo paas-cliente a cada carpeta y archivo
+# de estado que crea (bases, tareas, catalogo); para eso debe pertenecer a el.
+id -nG paas-admin | grep -qw paas-cliente || usermod -aG paas-cliente paas-admin
 ok "usuario paas-lectura, grupos paas-lectura y paas-registros; paas-cliente en paas-registros"
 
 # ---------- 3. Carpetas de estado y servicio de registros ----------

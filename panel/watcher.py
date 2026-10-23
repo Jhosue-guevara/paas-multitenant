@@ -189,16 +189,63 @@ def leer_json(ruta, maximo=512 * 1024):
         return None
 
 
-def escribir_json_admin(ruta, datos, modo=0o644):
+# Grupo con el que el panel (paas-cliente) lee el estado que el administrador
+# comparte con 640/2750: bases, tareas y credenciales del catalogo.
+GRUPO_PANEL = os.environ.get("PAAS_GRUPO_PANEL", "paas-cliente")
+_avisos_grupo = set()
+
+
+def gid_panel():
+    try:
+        import grp
+        return grp.getgrnam(GRUPO_PANEL).gr_gid
+    except (ImportError, KeyError):
+        return None
+
+
+def dar_grupo_panel(ruta=None, fd=None):
+    """
+    Pone el grupo del panel de forma explicita, sin depender de que la carpeta
+    padre tenga setgid. paas-admin debe pertenecer a ese grupo (activar-servicios.sh).
+    """
+    gid = gid_panel()
+    if gid is None or not hasattr(os, "chown"):
+        return
+    try:
+        if fd is not None:
+            os.fchown(fd, -1, gid)
+        else:
+            os.chown(ruta, -1, gid, follow_symlinks=False)
+    except OSError as err:
+        clave = (ruta or "fd", err.errno)
+        if clave not in _avisos_grupo:
+            _avisos_grupo.add(clave)
+            registrar("AVISO  no se pudo dar el grupo %s a %s (%s): el panel no podra leerlo. "
+                      "paas-admin debe pertenecer a %s." % (GRUPO_PANEL, ruta or "un archivo nuevo",
+                                                           err.strerror or err, GRUPO_PANEL))
+
+
+def carpeta_compartida(carpeta):
+    """Carpeta del estado que lee el panel: 2750, grupo del panel, aunque ya exista."""
+    os.makedirs(carpeta, exist_ok=True)
+    dar_grupo_panel(carpeta)
+    try:
+        os.chmod(carpeta, 0o2750)
+    except OSError:
+        pass
+
+
+def escribir_json_admin(ruta, datos, modo=0o644, grupo_panel=False):
     """Escritura atomica en la zona del administrador."""
     carpeta = os.path.dirname(ruta) or "."
     fd, tmp = tempfile.mkstemp(prefix=".paas-", suffix=".json", dir=carpeta)
     try:
         if hasattr(os, "fchmod"):
             os.fchmod(fd, modo)
-        if hasattr(os, "fchown"):
-            # El archivo toma el grupo de su carpeta (por ejemplo paas-cliente en
-            # /opt/paas/bases): con 640 el panel lo lee aunque la carpeta no tenga setgid.
+        if grupo_panel:
+            dar_grupo_panel(fd=fd)
+        elif hasattr(os, "fchown"):
+            # Si no, el archivo toma el grupo de su carpeta.
             try:
                 os.fchown(fd, -1, os.stat(carpeta).st_gid)
             except OSError:
@@ -1757,13 +1804,8 @@ def leer_estado_bases(ns):
 
 def guardar_estado_bases(ns, bases):
     carpeta = _carpeta_bases(ns)
-    if not os.path.isdir(carpeta):
-        os.makedirs(carpeta, exist_ok=True)
-        try:
-            os.chmod(carpeta, 0o2750)
-        except OSError:
-            pass
-    escribir_json_admin(os.path.join(carpeta, "estado.json"), {"bases": bases}, modo=0o640)
+    carpeta_compartida(carpeta)
+    escribir_json_admin(os.path.join(carpeta, "estado.json"), {"bases": bases}, modo=0o640, grupo_panel=True)
 
 
 def bases_inyectadas(ns):
@@ -1919,7 +1961,7 @@ def _crear_base(ns, nombre, deseo, carpeta, bases):
         cred["ROOT_PASSWORD"] = secrets.token_urlsafe(24)
     guardar_estado_bases(ns, bases)
     escribir_json_admin(os.path.join(_carpeta_bases(ns), nombre + ".json"),
-                        {k: cred[k] for k in CLAVES_BASE}, modo=0o640)
+                        {k: cred[k] for k in CLAVES_BASE}, modo=0o640, grupo_panel=True)
     registrar("CREANDO BASE  %s/%s (%s)" % (ns, nombre, motor))
     # El manifiesto, con la contrasena, va por la entrada estandar: nunca en argv.
     r = _kubectl(["apply", "--namespace", ns, "-f", "-"],

@@ -371,13 +371,8 @@ def _guardar_estado(w, ns, apps):
 
 def _guardar_credenciales(w, ns, nombre, datos):
     carpeta = os.path.join(ESTADO, ns)
-    if not os.path.isdir(carpeta):
-        os.makedirs(carpeta, exist_ok=True)
-        try:
-            os.chmod(carpeta, 0o2750)
-        except OSError:
-            pass
-    w.escribir_json_admin(ruta_credenciales(ns, nombre), datos, modo=0o640)
+    w.carpeta_compartida(carpeta)
+    w.escribir_json_admin(ruta_credenciales(ns, nombre), datos, modo=0o640, grupo_panel=True)
 
 
 def _host(w, subdominio):

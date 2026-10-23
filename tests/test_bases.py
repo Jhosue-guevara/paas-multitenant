@@ -532,3 +532,25 @@ class PermisosDeLosArchivosDelPanel(unittest.TestCase):
             self.assertEqual(modo, 0o640, oct(modo))
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+
+class GrupoDelPanelEnElEstado(WatcherBase):
+    """Cada carpeta y archivo de estado nuevo lleva el grupo del panel, sin depender del setgid."""
+
+    def test_carpeta_y_archivos_de_un_inquilino_nuevo(self):
+        grupos = []
+        self.w.gid_panel = lambda: 4242
+        chown_original = getattr(self.w.os, "chown", None)
+        fchown_original = getattr(self.w.os, "fchown", None)
+        self.w.os.chown = lambda ruta, uid, gid, **k: grupos.append((os.path.basename(ruta), gid))
+        self.w.os.fchown = lambda fd, uid, gid: grupos.append(("fd", gid))
+        try:
+            self.w.guardar_estado_bases("super-selectos", {"inv": {"estado": "creando"}})
+        finally:
+            for nombre, original in (("chown", chown_original), ("fchown", fchown_original)):
+                if original is None:
+                    delattr(self.w.os, nombre)
+                else:
+                    setattr(self.w.os, nombre, original)
+        self.assertIn(("super-selectos", 4242), grupos, "la carpeta nueva no recibio el grupo del panel")
+        self.assertIn(("fd", 4242), grupos, "estado.json no recibio el grupo del panel")

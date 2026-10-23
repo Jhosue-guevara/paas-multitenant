@@ -543,7 +543,7 @@ def _activos(jobs):
 
 def _escribir_salida(ns, nombre, texto):
     carpeta = os.path.join(carpeta_estado(ns), "salidas")
-    os.makedirs(carpeta, exist_ok=True)
+    watcher().carpeta_compartida(carpeta)
     texto = texto[-MAX_SALIDA:]
     ruta = os.path.join(carpeta, nombre + ".log")
     tmp = ruta + ".tmp"
@@ -553,19 +553,15 @@ def _escribir_salida(ns, nombre, texto):
         os.chmod(tmp, 0o640)
     except OSError:
         pass
+    watcher().dar_grupo_panel(tmp)
     os.replace(tmp, ruta)
 
 
 def _guardar_estado(ns, estado):
     w = watcher()
     carpeta = carpeta_estado(ns)
-    if not os.path.isdir(carpeta):
-        os.makedirs(carpeta, exist_ok=True)
-        try:
-            os.chmod(carpeta, 0o2750)     # grupo paas-cliente por setgid: solo el panel lee
-        except OSError:
-            pass
-    w.escribir_json_admin(os.path.join(carpeta, "estado.json"), estado, modo=0o640)
+    w.carpeta_compartida(carpeta)          # 2750 con el grupo del panel: solo el panel lee
+    w.escribir_json_admin(os.path.join(carpeta, "estado.json"), estado, modo=0o640, grupo_panel=True)
 
 
 def leer_estado(ns):
