@@ -42,7 +42,8 @@ class ImagenEnLosNodos(WatcherBase):
         self.assertFalse(ok)
         self.assertFalse(self.helm_llamado(), "se desplego una imagen que no estaba en los nodos")
         self.assertIn("no llego a todos los nodos", entrada["motivo"])
-        self.assertEqual(len([c for c in self.llamadas if "load" in c["cmd"]]), 2, "debe reintentar una vez")
+        cargas = [c for c in self.llamadas if "load" in c["cmd"] and c["cmd"][0] != "docker"]
+        self.assertEqual(len(cargas), self.w.INTENTOS_CARGA * 3, "un intento por nodo en cada vuelta")
 
     def test_rmi_despues_de_la_comprobacion(self):
         self.desplegar("almacenes-siman", self._preparar())
@@ -52,15 +53,27 @@ class ImagenEnLosNodos(WatcherBase):
         self.assertLess(max(comprobaciones), min(i for i in borrados if i > min(comprobaciones)),
                         "docker rmi corrio antes de comprobar los nodos")
 
-    def test_build_que_no_deja_la_imagen_local_se_repite_con_load(self):
-        self.build_sin_cargar = True
+    def test_carga_parcial_se_completa_solo_en_el_nodo_que_falta(self):
+        # Como en el servidor: el primer intento deja la imagen en dos nodos de tres.
+        self.nodos_rebeldes = {"minikube-m03": 1}
+        avisos = []
+        self.w.registrar = avisos.append
         ok, entrada = self.desplegar("almacenes-siman", self._preparar())
         self.assertTrue(ok, entrada)
-        self.assertTrue(any(c["cmd"][:4] == ["docker", "buildx", "build", "--load"] for c in self.llamadas))
+        cargas = [c["cmd"] for c in self.llamadas if "load" in c["cmd"] and c["cmd"][0] != "docker"]
+        self.assertEqual([c[c.index("--node") + 1] for c in cargas],
+                         ["minikube", "minikube-m02", "minikube-m03", "minikube-m03"])
+        self.assertTrue(any("presente en minikube, minikube-m02; falta en minikube-m03" in a for a in avisos), avisos)
+
+    def test_build_no_se_repite_con_otro_builder(self):
+        self.build_sin_cargar = True
+        ok, entrada = self.desplegar("almacenes-siman", self._preparar())
+        self.assertFalse(ok)
+        builds = [c for c in self.llamadas if "build" in c["cmd"] and c["cmd"][0] == "docker"]
+        self.assertEqual(len(builds), 1, "un build no confiable no se repite sin sus limites")
 
     def test_sin_imagen_local_no_se_intenta_cargar(self):
         self.build_sin_cargar = True
-        self.buildx_tambien_falla = True
         ok, entrada = self.desplegar("almacenes-siman", self._preparar())
         self.assertFalse(ok)
         self.assertFalse(any("load" in c["cmd"] and "image" in c["cmd"] for c in self.llamadas),

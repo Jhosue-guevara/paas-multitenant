@@ -1095,6 +1095,22 @@ def puerto_de_imagen(imagen):
     return valor if isinstance(valor, int) and 1 <= valor <= 65535 else None
 
 
+INTENTOS_CARGA = int(os.environ.get("PAAS_INTENTOS_CARGA", "5"))
+
+
+def _cargar_en_nodo(imagen, nodo):
+    """minikube image load en un nodo; si esta version no conoce --node, carga en todos."""
+    try:
+        r = subprocess.run([MINIKUBE, "image", "load", "--overwrite=true", "--node", nodo, imagen],
+                           capture_output=True, text=True, timeout=300)
+        if r.returncode != 0 and "unknown flag" in (r.stderr or "") + (r.stdout or ""):
+            r = subprocess.run([MINIKUBE, "image", "load", "--overwrite=true", imagen],
+                               capture_output=True, text=True, timeout=300)
+        return r
+    except subprocess.TimeoutExpired:
+        return None
+
+
 def imagen_local(imagen):
     """True si el Docker del servidor tiene la imagen (lo que minikube image load va a buscar)."""
     r = _docker(["image", "inspect", "--format", "{{.Id}}", imagen], 60)
@@ -1160,8 +1176,11 @@ def construir_desde_contexto(cliente, conf, contexto, imagen, fallo):
                "--pull=false",
                "--file", os.path.join(contexto, "Dockerfile"),
                contexto]
+        # Siempre el builder "default" (driver docker): deja la imagen en el Docker
+        # local y respeta --memory. Un builder docker-container la dejaria en su cache.
+        entorno_build = dict(os.environ, BUILDX_BUILDER="default")
         try:
-            r = subprocess.run(cmd, capture_output=True, text=True, timeout=TIEMPO_BUILD)
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=TIEMPO_BUILD, env=entorno_build)
         except subprocess.TimeoutExpired:
             registrar("ERROR  %s -> la construccion excedio %ds" % (cliente, TIEMPO_BUILD))
             return fallo("La construccion excedio el tiempo maximo (%d s)." % TIEMPO_BUILD)
@@ -1173,48 +1192,45 @@ def construir_desde_contexto(cliente, conf, contexto, imagen, fallo):
             return fallo("La construccion de la imagen fallo.", detalle)
         registrar("   1/4 imagen construida")
 
-        # docker build puede terminar con 0 sin dejar la imagen en el Docker local:
-        # con un builder de buildx de driver docker-container el resultado se queda
-        # en la cache del builder salvo que se pida --load. Sin la imagen local,
-        # minikube image load responde "The image was not found".
+        # docker build puede terminar con 0 sin dejar la imagen en el Docker local
+        # (un builder docker-container sin --load). No se repite el build con otro
+        # builder ni otros limites: se falla cerrado con el motivo.
         if not imagen_local(imagen):
-            registrar("AVISO  %s -> docker build no dejo %s en el Docker local; se repite con buildx --load"
-                      % (cliente, imagen))
-            cmd_load = ["docker", "buildx", "build", "--load", "--tag", imagen, "--pull=false",
-                        "--file", os.path.join(contexto, "Dockerfile"), contexto]
-            try:
-                r = subprocess.run(cmd_load, capture_output=True, text=True, timeout=TIEMPO_BUILD)
-            except subprocess.TimeoutExpired:
-                return fallo("La construccion excedio el tiempo maximo (%d s)." % TIEMPO_BUILD)
-            if r.returncode != 0 or not imagen_local(imagen):
-                detalle = (r.stderr or r.stdout or "").strip().splitlines()
-                registrar("ERROR  %s -> la imagen no quedo en el Docker local" % cliente)
-                return fallo("docker build termino pero la imagen no quedo en el Docker del servidor, asi que "
-                             "no se puede cargar en los nodos. Revise el builder de buildx "
-                             "(docker buildx ls): debe ser el driver docker o usar --load.", detalle)
+            registrar("ERROR  %s -> docker build no dejo %s en el Docker local" % (cliente, imagen))
+            return fallo("docker build termino pero la imagen no quedo en el Docker del servidor, asi que no "
+                         "se puede cargar en los nodos. Revise el builder con docker buildx ls: debe existir "
+                         "el builder default con driver docker.")
         registrar("   2/4 imagen presente en el Docker local")
 
         # El cluster usa containerd, no el docker del anfitrion: hay que inyectar
         # la imagen en los nodos y COMPROBAR que llego a todos. minikube image
         # load puede terminar con 0 sin haber cargado nada (otro perfil, un nodo
         # caido): sin esta comprobacion el pod quedaria en ImagePullBackOff.
-        faltan, salida = None, []
-        for intento in (1, 2):
-            cargar = [MINIKUBE, "image", "load", "--overwrite=true", imagen]
-            try:
-                r2 = subprocess.run(cargar, capture_output=True, text=True, timeout=300)
-            except subprocess.TimeoutExpired:
-                registrar("ERROR  %s -> la carga en el cluster excedio el tiempo" % cliente)
-                return fallo("La carga de la imagen en el cluster excedio el tiempo.")
-            salida = ((r2.stdout or "") + "\n" + (r2.stderr or "")).strip().splitlines()
-            if r2.returncode != 0:
-                registrar("ERROR  %s -> no se pudo cargar la imagen: %s" % (cliente, (r2.stderr or "").strip()[:120]))
-                return fallo("No se pudo cargar la imagen en el cluster.", salida)
-            faltan = nodos_sin_imagen(imagen)
-            if faltan == []:
+        nodos = nodos_minikube()
+        if nodos is None:
+            return fallo("No se pudo comprobar en los nodos que la imagen se cargo: minikube no lista los "
+                         "nodos para el usuario del servicio de despliegue.")
+        faltan, salida = list(nodos), []
+        for intento in range(1, INTENTOS_CARGA + 1):
+            # Solo en los nodos que faltan: minikube image load en varios nodos a
+            # veces deja alguno fuera sin informar error; repetir es barato.
+            for nodo in faltan:
+                r2 = _cargar_en_nodo(imagen, nodo)
+                if r2 is None:
+                    registrar("ERROR  %s -> la carga en %s excedio el tiempo" % (cliente, nodo))
+                    return fallo("La carga de la imagen en el cluster excedio el tiempo.")
+                salida = ((r2.stdout or "") + "\n" + (r2.stderr or "")).strip().splitlines()
+            ahora_faltan = nodos_sin_imagen(imagen)
+            if ahora_faltan is None:
+                faltan = None
                 break
-            registrar("AVISO  %s -> intento %d: la imagen no esta en %s" % (
-                cliente, intento, ", ".join(faltan) if faltan else "ningun nodo consultable"))
+            presentes = [n for n in nodos if n not in ahora_faltan]
+            registrar("   carga %d/%d: presente en %s%s" % (
+                intento, INTENTOS_CARGA, ", ".join(presentes) or "ningun nodo",
+                "; falta en %s" % ", ".join(ahora_faltan) if ahora_faltan else ""))
+            faltan = ahora_faltan
+            if not faltan:
+                break
         if faltan is None:
             return fallo("No se pudo comprobar en los nodos que la imagen se cargo: minikube no lista los "
                          "nodos para el usuario del servicio de despliegue.", salida)

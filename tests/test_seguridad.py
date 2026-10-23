@@ -153,7 +153,9 @@ class WatcherBase(unittest.TestCase):
         self.minikube_falla = False
         self.rmi_falla = False
         # Nodos simulados: imagenes que llegaron de verdad con minikube image load.
-        self.en_nodos = set()
+        self.en_nodos = set()                  # (nodo, imagen)
+        self.nodos = ["minikube", "minikube-m02", "minikube-m03"]
+        self.nodos_rebeldes = {}
         self.carga_silenciosa_falla = False
         # Builder de buildx con driver docker-container: build termina en 0 sin dejar la imagen.
         self.build_sin_cargar = False
@@ -219,16 +221,24 @@ class WatcherBase(unittest.TestCase):
             self.llamadas.append(llamada)
             if self.minikube_falla:
                 return self._resultado(1, error="minikube no responde")
-            if not self.carga_silenciosa_falla:
-                self.en_nodos.add(cmd[-1])
+            imagen = cmd[-1]
+            nodos = [cmd[cmd.index("--node") + 1]] if "--node" in cmd else list(self.nodos)
+            for nodo in nodos:
+                # Un nodo "rebelde" no recibe la imagen las primeras N veces, sin error.
+                if self.nodos_rebeldes.get(nodo, 0) > 0:
+                    self.nodos_rebeldes[nodo] -= 1
+                elif not self.carga_silenciosa_falla:
+                    self.en_nodos.add((nodo, imagen))
             return self._resultado()
         if len(cmd) > 2 and cmd[1:3] == ["node", "list"]:
             self.llamadas.append(llamada)
-            return self._resultado(salida="minikube\t192.168.49.2\nminikube-m02\t192.168.49.3\n")
+            return self._resultado(salida="".join("%s\t192.168.49.%d\n" % (n, i + 2)
+                                                  for i, n in enumerate(self.nodos)))
         if "crictl" in cmd and "inspecti" in cmd:
             self.llamadas.append(llamada)
             ref = cmd[-1][len("docker.io/"):] if cmd[-1].startswith("docker.io/") else cmd[-1]
-            return self._resultado(0 if ref in self.en_nodos else 1)
+            nodo = cmd[cmd.index("-n") + 1]
+            return self._resultado(0 if (nodo, ref) in self.en_nodos else 1)
         if cmd[0] == "helm":
             llamada["values_ruta"] = cmd[cmd.index("--values") + 1]
             with open(llamada["values_ruta"], encoding="utf-8") as fh:
