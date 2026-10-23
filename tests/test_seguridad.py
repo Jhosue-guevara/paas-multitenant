@@ -155,6 +155,9 @@ class WatcherBase(unittest.TestCase):
         # Nodos simulados: imagenes que llegaron de verdad con minikube image load.
         self.en_nodos = set()
         self.carga_silenciosa_falla = False
+        # Builder de buildx con driver docker-container: build termina en 0 sin dejar la imagen.
+        self.build_sin_cargar = False
+        self.buildx_tambien_falla = False
         self.w.subprocess.run = self._ejecutar
 
     def tearDown(self):
@@ -184,6 +187,17 @@ class WatcherBase(unittest.TestCase):
                         llamada["fallo"] = "pull access denied for %s" % base
                         return self._resultado(1, error=llamada["fallo"])
                     llamada.setdefault("bases", []).append(base)
+            if not self.build_sin_cargar:
+                self.almacen.add(cmd[cmd.index("--tag") + 1])
+            return self._resultado()
+        if cmd[:3] == ["docker", "image", "inspect"]:
+            self.llamadas.append(llamada)
+            presente = cmd[-1] in self.almacen
+            return self._resultado(0 if presente else 1, salida="sha256:abc\n" if presente else "")
+        if cmd[:3] == ["docker", "buildx", "build"]:
+            self.llamadas.append(llamada)
+            if self.buildx_tambien_falla:
+                return self._resultado()
             self.almacen.add(cmd[cmd.index("--tag") + 1])
             return self._resultado()
         if cmd[:3] == ["docker", "image", "ls"]:

@@ -52,6 +52,33 @@ class ImagenEnLosNodos(WatcherBase):
         self.assertLess(max(comprobaciones), min(i for i in borrados if i > min(comprobaciones)),
                         "docker rmi corrio antes de comprobar los nodos")
 
+    def test_build_que_no_deja_la_imagen_local_se_repite_con_load(self):
+        self.build_sin_cargar = True
+        ok, entrada = self.desplegar("almacenes-siman", self._preparar())
+        self.assertTrue(ok, entrada)
+        self.assertTrue(any(c["cmd"][:4] == ["docker", "buildx", "build", "--load"] for c in self.llamadas))
+
+    def test_sin_imagen_local_no_se_intenta_cargar(self):
+        self.build_sin_cargar = True
+        self.buildx_tambien_falla = True
+        ok, entrada = self.desplegar("almacenes-siman", self._preparar())
+        self.assertFalse(ok)
+        self.assertFalse(any("load" in c["cmd"] and "image" in c["cmd"] for c in self.llamadas),
+                         "no tiene sentido cargar en los nodos una imagen que no existe")
+        self.assertIn("no quedo en el Docker del servidor", entrada["motivo"])
+
+    def test_orden_construir_cargar_comprobar_borrar(self):
+        self.desplegar("almacenes-siman", self._preparar())
+        def primero(pred):
+            return next(i for i, c in enumerate(self.llamadas) if pred(c["cmd"]))
+        build = primero(lambda c: c[:2] == ["docker", "build"])
+        load = primero(lambda c: "load" in c and "image" in c and c[0] != "docker")
+        comprobar = primero(lambda c: "inspecti" in c)
+        rmi_despues = [i for i, c in enumerate(self.llamadas) if c["cmd"][:2] == ["docker", "rmi"] and i > build]
+        self.assertLess(build, load)
+        self.assertLess(load, comprobar)
+        self.assertTrue(all(i > comprobar for i in rmi_despues), "un rmi corrio entre el build y la comprobacion")
+
     def test_nodos_no_consultables(self):
         original = self.w.nodos_minikube
         self.w.nodos_minikube = lambda: None
