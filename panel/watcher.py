@@ -83,6 +83,23 @@ TIEMPO_BUILD = int(os.environ.get("PAAS_TIEMPO_BUILD", "600"))   # 10 minutos
 MEMORIA_BUILD = os.environ.get("PAAS_MEMORIA_BUILD", "1g")
 MINIKUBE = os.environ.get("PAAS_MINIKUBE", "/usr/local/bin/minikube")
 
+# Despliegue desde un repositorio de GitHub. El panel escribe la conexion en
+# la carpeta del cliente (repositorio.json) y deja en el values.yaml la
+# etiqueta MARCA_GIT: "la imagen del ultimo commit que construya la
+# plataforma". El watcher resuelve el commit, clona, construye y despliega.
+GIT = os.environ.get("PAAS_GIT", "git")
+REPOSITORIOS = os.environ.get("PAAS_REPOSITORIOS", "/opt/paas/repositorios.json")
+MARCA_GIT = "git"
+REVISION_REPOS = int(os.environ.get("PAAS_REVISION_REPOS", "60"))       # cada minuto
+TIEMPO_CLONE = int(os.environ.get("PAAS_TIEMPO_CLONE", "120"))
+MAX_REPO = int(os.environ.get("PAAS_MAX_REPO", str(100 * 1024 * 1024)))  # 100 MB
+MAX_ARCHIVOS_REPO = 20000
+# Las mismas reglas que el panel. Solo github.com, solo https, sin usuario ni
+# contrasena en la URL: la plataforma no maneja credenciales de nadie.
+URL_GITHUB = re.compile(r"^https://github\.com/([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/([A-Za-z0-9._-]{1,100})$")
+RAMA_GIT = re.compile(r"^(?![-/.])(?!.*\.\.)(?!.*//)(?!.*@\{)(?!.*\.lock$)[A-Za-z0-9._/-]{1,100}(?<![/.])$")
+SHA_GIT = re.compile(r"^[0-9a-f]{40}$")
+
 # Topes del plan. El watcher vuelve a validarlos: nunca confia en el panel.
 PLANES = {
     "super-selectos": {"maxReplicas": 5, "maxRpm": 600, "maxConexiones": 20},
@@ -907,7 +924,6 @@ def construir_imagen(cliente, conf, carpeta, entrada=None):
                  str(sol.get("imagen_base", ""))[:80]))
 
     temporal = tempfile.mkdtemp(prefix="paas-build-")
-    construido = False
     try:
         # Se copia la subida a la carpeta temporal del watcher y se trabaja
         # sobre la copia: si el archivo de build/ fuera un enlace a un secreto
@@ -928,21 +944,40 @@ def construir_imagen(cliente, conf, carpeta, entrada=None):
             registrar("RECHAZADO  %s -> %s" % (cliente, err))
             return fallo("El contexto fue rechazado: %s." % err)
 
-        try:
-            texto_dockerfile = leer_regular(os.path.join(contexto, "Dockerfile"),
-                                            256 * 1024).decode("utf-8-sig", "replace")
-        except ValueError as err:
-            registrar("RECHAZADO  %s -> %s" % (cliente, err))
-            return fallo("No se pudo leer el Dockerfile: %s." % err)
-        ajenas = referencias_ajenas(texto_dockerfile, conf["namespace"])
-        if ajenas:
-            registrar("RECHAZADO  %s -> %s" % (cliente, "; ".join(ajenas)))
-            return fallo("El Dockerfile usa imagenes que no pertenecen a este cliente.", ajenas)
+        if not construir_desde_contexto(cliente, conf, contexto, imagen, fallo):
+            return False
 
-        if not vaciar_almacen():
-            return fallo("El almacen de imagenes de construccion no esta limpio; "
-                         "la plataforma no construira hasta que el administrador lo revise.")
-        construido = True
+        hechas[cliente] = huella_sol
+        try:
+            escribir_json_admin(CONSTRUCCIONES, hechas, modo=0o600)
+        except Exception as err:
+            registrar("No se pudo guardar el registro de construcciones: %s" % err)
+        return True
+    finally:
+        shutil.rmtree(temporal, ignore_errors=True)
+
+
+def construir_desde_contexto(cliente, conf, contexto, imagen, fallo):
+    """
+    Revisa el Dockerfile, construye la imagen y la carga en el cluster. La usan
+    tanto la subida de archivos como los repositorios de GitHub: las dos
+    pasan por el mismo analizador y el mismo almacen aislado.
+    """
+    try:
+        texto_dockerfile = leer_regular(os.path.join(contexto, "Dockerfile"),
+                                        256 * 1024).decode("utf-8-sig", "replace")
+    except ValueError as err:
+        registrar("RECHAZADO  %s -> %s" % (cliente, err))
+        return fallo("No se pudo leer el Dockerfile: %s." % err)
+    ajenas = referencias_ajenas(texto_dockerfile, conf["namespace"])
+    if ajenas:
+        registrar("RECHAZADO  %s -> %s" % (cliente, "; ".join(ajenas)))
+        return fallo("El Dockerfile usa imagenes que no pertenecen a este cliente.", ajenas)
+
+    if not vaciar_almacen():
+        return fallo("El almacen de imagenes de construccion no esta limpio; "
+                     "la plataforma no construira hasta que el administrador lo revise.")
+    try:
         cmd = ["docker", "build",
                "--tag", imagen,
                "--memory", MEMORIA_BUILD,
@@ -976,21 +1011,268 @@ def construir_imagen(cliente, conf, carpeta, entrada=None):
             return fallo("No se pudo cargar la imagen en el cluster.",
                          (r2.stderr or "").strip().splitlines())
         registrar("   imagen cargada en los nodos del cluster")
-
-        hechas[cliente] = huella_sol
-        try:
-            escribir_json_admin(CONSTRUCCIONES, hechas, modo=0o600)
-        except Exception as err:
-            registrar("No se pudo guardar el registro de construcciones: %s" % err)
         return True
     finally:
-        shutil.rmtree(temporal, ignore_errors=True)
         # Salga bien o mal la construccion o la carga, la imagen no se queda.
-        if construido and not vaciar_almacen():
+        if not vaciar_almacen():
             registrar("ERROR  %s -> la imagen %s no se pudo retirar del almacen" % (cliente, imagen))
 
 
-def desplegar(cliente, conf, ruta, entrada=None):
+# ------------------------------------------------------------ repositorios de GitHub
+# Solo repositorios publicos: git habla con github.com por https, sin cuenta
+# ni token. No hay webhooks (el servidor no es accesible desde Internet), asi
+# que la plataforma pregunta cada minuto con `git ls-remote` en que commit
+# esta la rama, que es una consulta de pocos bytes.
+def normalizar_url_github(url):
+    """https://github.com/dueno/repo, sin .git ni barra final; None si no es valida."""
+    u = str(url or "").strip()
+    if u.endswith("/"):
+        u = u[:-1]
+    if u.endswith(".git"):
+        u = u[:-4]
+    m = URL_GITHUB.match(u)
+    if not m or m.group(2) in (".", "..") or m.group(1).endswith("-"):
+        return None
+    return u
+
+
+def _entorno_git(hogar):
+    # Sin configuracion del sistema ni del usuario, sin pedir contrasenas:
+    # un repositorio privado o inexistente falla en lugar de quedarse esperando.
+    # Se parte del entorno del servicio (proxy, certificados) sin ninguna GIT_*.
+    entorno = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    entorno.update({"HOME": hogar, "LC_ALL": "C", "GIT_TERMINAL_PROMPT": "0",
+                    "GIT_ASKPASS": "", "SSH_ASKPASS": "",
+                    "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull})
+    return entorno
+
+
+OPCIONES_GIT = ["-c", "protocol.allow=never", "-c", "protocol.https.allow=always",
+                "-c", "http.followRedirects=false", "-c", "credential.helper=",
+                "-c", "core.symlinks=false", "-c", "core.hooksPath=" + os.devnull]
+
+
+def leer_conexion(carpeta):
+    """repositorio.json lo escribe el panel: se valida todo otra vez."""
+    datos = leer_json(os.path.join(carpeta, "repositorio.json"), 64 * 1024)
+    actual = datos.get("actual") if isinstance(datos, dict) else None
+    if not isinstance(actual, dict):
+        raise ValueError("no hay un repositorio conectado")
+    url = normalizar_url_github(actual.get("url"))
+    if not url:
+        raise ValueError("la direccion del repositorio no es de github.com")
+    rama = str(actual.get("rama") or "")
+    if rama and not RAMA_GIT.match(rama):
+        raise ValueError("el nombre de la rama no es valido")
+    return {"url": url, "rama": rama, "auto": actual.get("auto") is not False}
+
+
+def consultar_commit(url, rama):
+    """Devuelve (sha, rama). Sin rama, la predeterminada del repositorio."""
+    hogar = tempfile.mkdtemp(prefix="paas-git-")
+    try:
+        cmd = [GIT] + OPCIONES_GIT + ["ls-remote"]
+        cmd += ["--symref", url, "HEAD"] if not rama else [url, "refs/heads/" + rama]
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=30, env=_entorno_git(hogar))
+        except subprocess.TimeoutExpired:
+            raise ValueError("GitHub no respondio a tiempo")
+    finally:
+        shutil.rmtree(hogar, ignore_errors=True)
+    if r.returncode != 0:
+        raise ValueError("no se pudo leer el repositorio; compruebe que exista y sea publico")
+    sha, resuelta = None, rama
+    for linea in r.stdout.splitlines():
+        partes = linea.split("\t")
+        if len(partes) != 2:
+            continue
+        if partes[0].startswith("ref: refs/heads/") and partes[1] == "HEAD":
+            resuelta = partes[0][len("ref: refs/heads/"):]
+        elif SHA_GIT.match(partes[0]):
+            sha = partes[0]
+    if not sha:
+        raise ValueError("la rama %s no existe en el repositorio" % (rama or "predeterminada"))
+    if not RAMA_GIT.match(resuelta or ""):
+        raise ValueError("la rama predeterminada tiene un nombre no admitido")
+    return sha, resuelta
+
+
+def _peso(carpeta):
+    total, archivos = 0, 0
+    for raiz, dirs, nombres in os.walk(carpeta):
+        for n in nombres:
+            try:
+                total += os.lstat(os.path.join(raiz, n)).st_size
+            except OSError:
+                pass
+        archivos += len(nombres)
+    return total, archivos
+
+
+def clonar_repositorio(url, rama, destino):
+    """
+    Clona solo el ultimo commit de la rama. Se vigila el tamano mientras
+    descarga: un repositorio enorme se corta al pasar el tope, no al final.
+    Devuelve (sha, mensaje del commit).
+    """
+    hogar = tempfile.mkdtemp(prefix="paas-git-")
+    try:
+        entorno = _entorno_git(hogar)
+        cmd = [GIT] + OPCIONES_GIT + ["clone", "--depth", "1", "--single-branch", "--no-tags",
+                                      "--branch", rama, url, destino]
+        proceso = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                   env=entorno)
+        limite = time.time() + TIEMPO_CLONE
+        try:
+            while proceso.poll() is None:
+                if time.time() > limite:
+                    raise ValueError("la descarga excedio el tiempo maximo (%d s)" % TIEMPO_CLONE)
+                if os.path.isdir(destino) and _peso(destino)[0] > MAX_REPO:
+                    raise ValueError("el repositorio supera %d MB" % (MAX_REPO // (1024 * 1024)))
+                time.sleep(0.5)
+        finally:
+            if proceso.poll() is None:
+                proceso.kill()
+                proceso.wait()
+        if proceso.returncode != 0:
+            raise ValueError("no se pudo clonar la rama %s" % rama)
+        r = subprocess.run([GIT, "-C", destino, "log", "-1", "--format=%H%n%s"],
+                           capture_output=True, text=True, timeout=30, env=entorno)
+        lineas = (r.stdout or "").splitlines()
+        sha = lineas[0].strip() if lineas else ""
+        if not SHA_GIT.match(sha):
+            raise ValueError("no se pudo identificar el commit clonado")
+        return sha, (lineas[1].strip() if len(lineas) > 1 else "")[:120]
+    finally:
+        shutil.rmtree(hogar, ignore_errors=True)
+
+
+def revisar_arbol(carpeta):
+    """La misma politica que los comprimidos: solo archivos y carpetas, con topes."""
+    # .git no entra en el contexto de construccion. Sus paquetes son de solo lectura.
+    def forzar(funcion, ruta, _):
+        os.chmod(ruta, stat.S_IWRITE | stat.S_IREAD)
+        funcion(ruta)
+    if os.path.isdir(os.path.join(carpeta, ".git")):
+        shutil.rmtree(os.path.join(carpeta, ".git"), onerror=forzar)
+    total, archivos = 0, 0
+    for raiz, dirs, nombres in os.walk(carpeta):
+        for n in dirs + nombres:
+            ruta = os.path.join(raiz, n)
+            modo = os.lstat(ruta).st_mode
+            if not (stat.S_ISREG(modo) or stat.S_ISDIR(modo)):
+                raise ValueError("el repositorio contiene un enlace o archivo especial (%s)"
+                                 % os.path.relpath(ruta, carpeta)[:60])
+            if stat.S_ISREG(modo):
+                total += os.lstat(ruta).st_size
+                archivos += 1
+    if total > MAX_REPO or archivos > MAX_ARCHIVOS_REPO:
+        raise ValueError("el repositorio supera %d MB o %d archivos"
+                         % (MAX_REPO // (1024 * 1024), MAX_ARCHIVOS_REPO))
+    if not os.path.isfile(os.path.join(carpeta, "Dockerfile")):
+        raise ValueError("no hay un Dockerfile en la raiz del repositorio")
+
+
+def leer_repositorios():
+    datos = leer_json(REPOSITORIOS, 1024 * 1024)
+    return {k: v for k, v in datos.items() if isinstance(v, dict)} if isinstance(datos, dict) else {}
+
+
+def anotar_repositorio(cliente, **campos):
+    reg = leer_repositorios()
+    reg.setdefault(cliente, {}).update(campos)
+    try:
+        escribir_json_admin(REPOSITORIOS, reg, modo=0o600)
+    except Exception as err:
+        registrar("No se pudo guardar el registro de repositorios: %s" % err)
+
+
+_ultima_revision = {}       # cliente -> cuando se pregunto a GitHub por ultima vez
+
+
+def construir_repositorio(cliente, conf, carpeta, repositorio, entrada, forzar=False):
+    """
+    Lleva el ultimo commit de la rama conectada a una imagen en el cluster.
+    Devuelve la etiqueta de la imagen, o None si fallo (con el motivo en entrada).
+    Si el commit ya se construyo con la misma conexion, se reutiliza la imagen.
+    """
+    def fallo(motivo, detalle=None):
+        entrada["motivo"] = motivo
+        if detalle:
+            entrada["detalle"] = [linea[:200] for linea in detalle[-12:]]
+        return False
+
+    try:
+        conexion = leer_conexion(carpeta)
+        sha, rama = consultar_commit(conexion["url"], conexion["rama"])
+        _ultima_revision[cliente] = time.time()
+    except ValueError as err:
+        registrar("RECHAZADO  %s -> %s" % (cliente, err))
+        fallo("No se pudo usar el repositorio: %s." % err)
+        return None
+    slug = conexion["url"][len("https://github.com/"):]
+    entrada.update(repositorio=slug, rama=rama, commit=sha[:7])
+    etiqueta = "git-" + sha[:12]
+    previo = leer_repositorios().get(cliente, {})
+    if (not forzar and previo.get("url") == conexion["url"] and previo.get("rama") == rama
+            and previo.get("sha") == sha and previo.get("imagen") == "%s:%s" % (repositorio, etiqueta)):
+        entrada["mensaje"] = str(previo.get("mensaje", ""))[:120]
+        return etiqueta
+
+    # Se anota antes de construir: si el commit falla, la revision periodica
+    # no lo vuelve a intentar cada minuto; espera al siguiente commit.
+    anotar_repositorio(cliente, intentado=sha, url_intentada=conexion["url"], rama_intentada=rama)
+    registrar("CLONANDO  %s -> %s (%s, %s)" % (cliente, slug, rama, sha[:7]))
+    temporal = tempfile.mkdtemp(prefix="paas-repo-")
+    try:
+        contexto = os.path.join(temporal, "contexto")
+        try:
+            sha, mensaje = clonar_repositorio(conexion["url"], rama, contexto)
+            revisar_arbol(contexto)
+        except ValueError as err:
+            registrar("RECHAZADO  %s -> %s" % (cliente, err))
+            fallo("El repositorio fue rechazado: %s." % err)
+            return None
+        etiqueta = "git-" + sha[:12]
+        entrada.update(commit=sha[:7], mensaje=mensaje)
+        imagen = "%s:%s" % (repositorio, etiqueta)
+        registrar("CONSTRUYENDO  %s -> %s" % (cliente, imagen))
+        if not construir_desde_contexto(cliente, conf, contexto, imagen, fallo):
+            return None
+    finally:
+        shutil.rmtree(temporal, ignore_errors=True)
+    anotar_repositorio(cliente, url=conexion["url"], rama=rama, sha=sha, imagen=imagen,
+                       mensaje=mensaje, intentado=sha, construido=iso())
+    return etiqueta
+
+
+def commit_nuevo(cliente, namespace, carpeta, texto_values):
+    """
+    Revision periodica: si el cliente despliega desde GitHub con despliegue
+    automatico y la rama avanzo desde el ultimo intento, devuelve el commit.
+    """
+    if time.time() - _ultima_revision.get(cliente, 0) < REVISION_REPOS:
+        return None
+    _ultima_revision[cliente] = time.time()
+    d, errores = interpretar_values(texto_values)
+    if (errores or d["image"]["tag"] != MARCA_GIT
+            or not d["image"]["repository"].startswith("paas/%s/" % namespace)):
+        return None
+    try:
+        conexion = leer_conexion(carpeta)
+        if not conexion["auto"]:
+            return None
+        sha, rama = consultar_commit(conexion["url"], conexion["rama"])
+    except ValueError as err:
+        registrar("AVISO  %s -> no se pudo revisar el repositorio: %s" % (cliente, err))
+        return None
+    previo = leer_repositorios().get(cliente, {})
+    if previo.get("url_intentada") != conexion["url"] or previo.get("rama_intentada") != rama:
+        return None                       # conexion nueva: la despliega el cambio de huella
+    return (sha, rama) if previo.get("intentado") != sha else None
+
+
+def desplegar(cliente, conf, ruta, entrada=None, forzar=False):
     ns = conf["namespace"]
     release = conf["release"]
 
@@ -1023,9 +1305,19 @@ def desplegar(cliente, conf, ruta, entrada=None):
         return rechazar("Un dominio de la configuracion no esta disponible.",
                         errores + ["%s ya esta asignado a otro cliente" % h for h in ajenos])
 
-    # Si el cliente envio un Dockerfile, construir la imagen antes de desplegar
+    # Desde GitHub: la etiqueta MARCA_GIT se sustituye por la del commit construido.
     carpeta_build = os.path.join(os.path.dirname(ruta), "build")
-    if os.path.isdir(carpeta_build):
+    repositorio = d["image"]["repository"]
+    if d["image"]["tag"] == MARCA_GIT and repositorio.startswith("paas/%s/" % ns):
+        etiqueta = construir_repositorio(cliente, conf, os.path.dirname(ruta), repositorio,
+                                         entrada, forzar)
+        if etiqueta is None:
+            registrar("ABORTADO  %s -> no se desplegara sin imagen" % cliente)
+            return False
+        d["image"]["tag"] = etiqueta
+        entrada["imagen"] = "%s:%s" % (repositorio, etiqueta)
+    # Si el cliente envio un Dockerfile, construir la imagen antes de desplegar
+    elif os.path.isdir(carpeta_build):
         resultado = construir_imagen(cliente, conf, carpeta_build, entrada)
         if resultado is False:
             registrar("ABORTADO  %s -> no se desplegara sin imagen" % cliente)
@@ -1144,9 +1436,13 @@ def atender(cliente, conf, estado):
     h = huella(ruta)
     if h is None:
         return
+    carpeta = os.path.dirname(ruta)
+    # Conectar otro repositorio o cambiar la rama tambien es un cambio.
+    h_repo = huella(os.path.join(carpeta, "repositorio.json"))
+    if h_repo:
+        h = hashlib.sha256((h + h_repo).encode()).hexdigest()
 
     # El panel deja esta marca cuando el cliente pulsa "Redesplegar".
-    carpeta = os.path.dirname(ruta)
     marca = os.path.join(carpeta, "redesplegar")
     manual = os.path.exists(marca)
     if manual:
@@ -1157,12 +1453,22 @@ def atender(cliente, conf, estado):
             registrar("No se pudo retirar la marca de %s: %s" % (cliente, err))
             manual = False
 
-    if estado.get(cliente, {}).get("huella") == h and not manual:
-        return
+    cambio = estado.get(cliente, {}).get("huella") != h
+    nuevo = None
+    if not manual and not cambio:
+        try:
+            texto = leer_regular(ruta, 64 * 1024).decode("utf-8")
+        except (ValueError, UnicodeDecodeError):
+            texto = ""
+        nuevo = commit_nuevo(cliente, conf["namespace"], carpeta, texto)
+        if not nuevo:
+            return
 
     primera = cliente not in estado
     if manual:
         registrar("REDESPLIEGUE solicitado por %s" % cliente)
+    elif nuevo:
+        registrar("COMMIT NUEVO en %s (%s) -> %s" % (cliente, nuevo[1], nuevo[0][:7]))
     else:
         registrar("CAMBIO detectado en %s" % ruta if not primera
                   else "Primera lectura de %s" % ruta)
@@ -1172,12 +1478,15 @@ def atender(cliente, conf, estado):
         "inicio": iso(),
         "estado": "en_curso",
         "origen": ("Redespliegue manual" if manual
+                   else "Nuevo commit en %s" % nuevo[1] if nuevo
                    else "Primera lectura" if primera else "Cambio de configuracion"),
         "imagen": imagen_de(ruta),
     }
+    if nuevo:
+        entrada["commit"] = nuevo[0][:7]
     anotar(carpeta, entrada)
     t0 = time.time()
-    ok = desplegar(cliente, conf, ruta, entrada)
+    ok = desplegar(cliente, conf, ruta, entrada, forzar=manual)
     entrada.update(estado="ok" if ok else "error", fin=iso(),
                    duracion=int(round(time.time() - t0)))
     anotar(carpeta, entrada)

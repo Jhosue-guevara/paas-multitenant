@@ -188,6 +188,26 @@ el almacén local.
 | (Linux) Dockerfile enlazado a un secreto | omitida | omitida en Windows |
 | (Linux) `solicitud.json` como tubería no bloquea | omitida | omitida en Windows |
 
+## Despliegue desde GitHub (`tests/test_github.py`)
+
+Funcionalidad nueva, no un vector corregido: no hay versión anterior con la que
+compararla. Las 32 pruebas pasan; la del enlace simbólico se omite en Windows.
+
+| Qué comprueba | Pruebas |
+|---|---|
+| Clona la rama (la predeterminada si no se indica), construye y Helm recibe `git-<sha>`; el historial lleva rama, SHA corto y mensaje | `DespliegueDesdeGitHub` |
+| Cada minuto, un commit nuevo reconstruye; sin commits no despliega; no pregunta a GitHub cada 10 s; un commit que falla no se reintenta; con el despliegue automático apagado no revisa | `RevisionDeCommits` |
+| Solo `https://github.com/dueño/repo`: rechaza otros servidores, `http`, SSH, `file://`, usuario y contraseña en la URL, `..`, saltos de línea; ramas que parecen opciones de git | `RepositorioNoPermitido` |
+| El analizador del Dockerfile se aplica al del repositorio; sin Dockerfile, demasiado grande, demasiados archivos o con enlaces se rechaza; la etiqueta `git` no sirve con la imagen de otro cliente | `RepositorioNoPermitido` |
+| Con el git real: no clona por `file://` ni rutas locales | `OpcionesDeGit` |
+| El panel guarda la conexión, rechaza URL y ramas no válidas, la lista permite volver a conectar | `PanelGitHub` |
+| La portada pública sin sesión, el acceso en `/entrar` | `PaginaPublica` |
+
+Además se probó, fuera de las pruebas automáticas, contra los dos repositorios de
+ejemplo reales: `git ls-remote` resuelve la rama `master`, el clonado trae el commit
+anunciado, el árbol pasa la revisión y el analizador acepta los dos Dockerfiles. La
+construcción real con Docker queda para el servidor.
+
 ## Pruebas omitidas en Windows
 
 Necesitan enlaces simbólicos (`os.symlink`) o tuberías con nombre (`os.mkfifo`), que

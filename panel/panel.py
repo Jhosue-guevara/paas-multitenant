@@ -55,6 +55,64 @@ def imagen_de_otro_inquilino(repositorio, namespace):
             break
     return (r == "paas" or r.startswith("paas/")) and not r.startswith("paas/%s/" % namespace)
 
+# Despliegue desde GitHub: las mismas reglas que el watcher. La conexion se
+# guarda en repositorio.json; en el values.yaml la etiqueta MARCA_GIT indica
+# "la imagen del ultimo commit construido", y el watcher la sustituye.
+MARCA_GIT = "git"
+MAX_CONECTADOS = 8
+URL_GITHUB = re.compile(r"^https://github\.com/([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/([A-Za-z0-9._-]{1,100})$")
+RAMA_GIT = re.compile(r"^(?![-/.])(?!.*\.\.)(?!.*//)(?!.*@\{)(?!.*\.lock$)[A-Za-z0-9._/-]{1,100}(?<![/.])$")
+
+
+def normalizar_url_github(url):
+    """https://github.com/dueno/repo, sin .git ni barra final; None si no es valida."""
+    u = str(url or "").strip()
+    if u.lower().startswith("github.com/"):
+        u = "https://" + u
+    if u.endswith("/"):
+        u = u[:-1]
+    if u.endswith(".git"):
+        u = u[:-4]
+    m = URL_GITHUB.match(u)
+    if not m or m.group(2) in (".", "..") or m.group(1).endswith("-"):
+        return None
+    return u
+
+
+def leer_conexiones(perfil):
+    ruta = os.path.join(os.path.dirname(perfil["archivo"]), "repositorio.json")
+    try:
+        with open(ruta, "r", encoding="utf-8") as fh:
+            datos = json.load(fh)
+    except Exception:
+        return None, []
+    if not isinstance(datos, dict):
+        return None, []
+    actual = datos.get("actual") if isinstance(datos.get("actual"), dict) else None
+    lista = [c for c in datos.get("conectados") or [] if isinstance(c, dict)
+             and normalizar_url_github(c.get("url"))][:MAX_CONECTADOS]
+    return actual, lista
+
+
+def guardar_conexion(perfil, url, rama, auto):
+    """Conecta el repositorio y lo pone primero en la lista de los ya usados."""
+    _, lista = leer_conexiones(perfil)
+    lista = [c for c in lista if (c.get("url"), c.get("rama", "")) != (url, rama)]
+    sello = datetime.datetime.now().isoformat(timespec="seconds")
+    lista.insert(0, {"url": url, "rama": rama, "usado": sello})
+    datos = {"actual": {"url": url, "rama": rama, "auto": bool(auto), "conectado": sello},
+             "conectados": lista[:MAX_CONECTADOS]}
+    ruta = os.path.join(os.path.dirname(perfil["archivo"]), "repositorio.json")
+    tmp = ruta + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(datos, fh, indent=2, ensure_ascii=False)
+    os.replace(tmp, ruta)
+
+
+def es_modo_git(d):
+    return str(d.get("tag")) == MARCA_GIT and str(d.get("repository", "")).startswith("paas/")
+
+
 DURACION_SESION = 60 * 30          # 30 minutos
 MAX_INTENTOS = 5                   # por IP antes del bloqueo
 BLOQUEO = 300                      # 5 minutos
@@ -746,7 +804,7 @@ color:var(--tenue);cursor:pointer;display:grid;place-items:center;transition:bac
 .contador{font-size:13px;color:var(--tenue);font-variant-numeric:tabular-nums}
 
 /* ---------- origen de la imagen ---------- */
-.opciones{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;margin-bottom:20px}
+.opciones{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-bottom:20px}
 .opcion{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--borde-fuerte);border-radius:var(--r);
 padding:14px 16px;cursor:pointer;transition:border-color .12s,box-shadow .12s}
 .opcion:hover{border-color:#a3a3a3}
@@ -768,6 +826,28 @@ cursor:pointer;transition:border-color .12s,background .12s}
 border:1px solid var(--borde);border-radius:var(--r-campo);padding:4px 10px}
 .campo.invalido .zona{border-color:var(--rojo);background:var(--rojo-fondo)}
 .nota-archivo{font-size:13px;color:var(--suave);margin:12px 0 0}
+
+/* ---------- repositorio de GitHub ---------- */
+.repo-actual{border:1px solid var(--borde);border-radius:var(--r);margin-bottom:20px;overflow:hidden}
+.repo-fila{display:flex;gap:12px;align-items:flex-start;padding:14px 16px}
+.repo-fila>svg{color:var(--suave);margin-top:2px}
+.repo-nombre{display:flex;flex-direction:column;min-width:0;flex:1}
+.repo-nombre a,.repo-nombre b{font-weight:500;color:var(--texto);overflow-wrap:anywhere}
+.repo-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:13px;color:var(--suave);margin-top:2px}
+.chip{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 8px;border-radius:9999px;
+background:var(--hover);border:1px solid var(--borde);font-family:var(--mono);font-size:12px;color:var(--texto)}
+.repo-commit{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:10px 16px;
+background:var(--fondo);border-top:1px solid var(--borde);font-size:13px;color:var(--suave)}
+.repo-commit span:not(.insignia){color:var(--texto);min-width:0;overflow-wrap:anywhere}
+.repo-commit time{margin-left:auto;color:var(--tenue)}
+.repos{list-style:none;margin:0 0 20px;padding:0;border:1px solid var(--borde);border-radius:var(--r)}
+.repos li{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--borde)}
+.repos li:last-child{border-bottom:0}
+.repos li>svg{color:var(--suave)}
+.repos .repo-meta{margin-top:0}
+.repo-campos{margin-bottom:16px}
+.repo-auto{margin-bottom:0}
+#bloque-repositorio .titulo-bloque{font-size:13px;font-weight:500;color:var(--suave);margin:0 0 10px}
 
 /* ---------- avisos ---------- */
 .errores,.exito,.informe{border:1px solid;border-radius:var(--r);padding:12px 16px;font-size:14px;margin-bottom:16px}
@@ -967,7 +1047,11 @@ var REGLAS={
   imagen:{re:/^[a-z0-9][a-z0-9._\/-]{0,126}$/,
     msg:'Solo minúsculas, números, punto, guion, guion bajo y barra. Ej.: usuario/mi-app'},
   variable:{re:/^[A-Za-z_][A-Za-z0-9_]{0,62}$/,
-    msg:'Empiece con letra o guion bajo y use solo letras, números o guion bajo.'}
+    msg:'Empiece con letra o guion bajo y use solo letras, números o guion bajo.'},
+  github:{re:/^(https:\/\/)?github\.com\/[A-Za-z0-9][A-Za-z0-9-]{0,38}\/[A-Za-z0-9._-]{1,100}\/?$/,
+    msg:'Use la dirección de un repositorio público de github.com: https://github.com/usuario/repositorio'},
+  rama:{re:/^(?![-\/.])(?!.*\.\.)(?!.*\/\/)(?!.*@\{)(?!.*\.lock$)[A-Za-z0-9._\/-]{1,100}$/,
+    msg:'Use letras, números, punto, guion, guion bajo o barra. Ej.: main o release/1.0'}
 };
 var form=document.querySelector('form[id^="f-"]');if(!form)return;
 // Tras un envio con errores la barra muestra /guardar/...; se corrige para que recargar no reenvie.
@@ -976,7 +1060,8 @@ var sucio=false;
 function $(s,c){return (c||document).querySelector(s);}
 function $$(s,c){return Array.prototype.slice.call((c||document).querySelectorAll(s));}
 var botones=$$('button[type=submit]').filter(function(b){return b.form===form;});
-function modoArchivo(){var r=$('input[name=modo][value=archivo]',form);return !!(r&&r.checked);}
+function modoActual(){var r=$('input[name=modo]:checked',form);return r?r.value:'';}
+function modoArchivo(){return modoActual()==='archivo';}
 
 function error(el){
   var v=(el.value||'').trim(),r=el.dataset.regla;
@@ -987,7 +1072,16 @@ function error(el){
     if(el.files[0].size>MAX_ARCHIVO)return 'El archivo pesa más de 24 MB.';
     return '';
   }
-  if(el.closest('#bloque-enlace')&&modoArchivo())return '';
+  if(el.closest('#bloque-enlace')&&modoActual()!=='enlace')return '';
+  if(el.closest('#bloque-repositorio')){
+    if(modoActual()!=='repositorio')return '';
+    if(r==='rama')return v===''||(REGLAS.rama.re.test(v)&&!/[\/.]$/.test(v))?'':REGLAS.rama.msg;
+    if(r==='github'){
+      if(v==='')return el.dataset.conectado?'':'Pegue la URL de su repositorio de GitHub.';
+      if(/^git@|^ssh:/i.test(v))return 'Use la dirección https, no la de SSH.';
+      return REGLAS.github.re.test(v.replace(/\.git\/?$/,''))?'':REGLAS.github.msg;
+    }
+  }
   if(el.type==='number'){
     if(el.validity&&el.validity.badInput)return 'Use solo números enteros.';
     if(v==='')return 'Indique un valor.';
@@ -1056,11 +1150,14 @@ form.addEventListener('change',function(e){
   if(el.type==='file'){el.dataset.tocado='1';mostrarArchivo(el);refrescar(el);}
   if(el.name==='modo'){
     modo();
-    $$('#bloque-enlace input,input[type=file]',form).forEach(function(i){if(i.dataset.tocado)revisar(i);});
+    $$('#bloque-enlace input,#bloque-repositorio input[type=text],input[type=file]',form)
+      .forEach(function(i){if(i.dataset.tocado)revisar(i);});
   }
 });
 form.addEventListener('submit',function(e){
-  var malos=campos().filter(function(el){el.dataset.tocado='1';return !revisar(el);});
+  // "Conectar" en la lista de repositorios ya usados no necesita los campos.
+  var usar=e.submitter&&e.submitter.name==='usar';
+  var malos=usar?[]:campos().filter(function(el){el.dataset.tocado='1';return !revisar(el);});
   var av=$('#aviso-cliente');
   if(malos.length){
     e.preventDefault();
@@ -1077,8 +1174,9 @@ window.addEventListener('pageshow',function(){
 
 /* ---------- origen de la imagen ---------- */
 function modo(){
-  var a=modoArchivo(),en=$('#bloque-enlace'),ar=$('#bloque-archivo');
-  if(en)en.hidden=a;if(ar)ar.hidden=!a;
+  var m=modoActual();
+  [['#bloque-enlace','enlace'],['#bloque-archivo','archivo'],['#bloque-repositorio','repositorio']]
+    .forEach(function(p){var b=$(p[0]);if(b)b.hidden=m!==p[1];});
 }
 function tam(b){return b<1024?b+' B':b<1048576?(b/1024).toFixed(1)+' KB':(b/1048576).toFixed(1)+' MB';}
 function mostrarArchivo(el){
@@ -1176,6 +1274,13 @@ ICONOS = {
     "externo": '<path d="M14 4h6v6M20 4l-9 9"/><path d="M18 14v4.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10"/>',
     "general": '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M4.2 6.2l2.1 2.1M17.7 15.7l2.1 2.1M2.5 12h3M18.5 12h3M4.2 17.8l2.1-2.1M17.7 8.3l2.1-2.1"/>',
     "subir": '<path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 16v2.5A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5V16"/>',
+    "repo": '<path d="M5 18.5V5a2 2 0 0 1 2-2h12v14H6.5A1.5 1.5 0 0 0 5 18.5 1.5 1.5 0 0 0 6.5 20H19"/><path d="M9 7h6"/>',
+    "rama": '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="7" r="2"/>'
+            '<path d="M6 7v10"/><path d="M18 9a6 6 0 0 1-6 6H9a3 3 0 0 0-3 2"/>',
+    "escalar": '<path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/>',
+    "candado": '<rect x="4.5" y="10.5" width="15" height="10" rx="2"/><path d="M8 10.5V7a4 4 0 0 1 8 0v3.5"/>',
+    "grafico": '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+    "capas": '<path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/>',
 }
 
 
@@ -1232,9 +1337,190 @@ def pagina_acceso(aviso=""):
     </form>
   </div>
   <p class="acceso-pie">Cada cliente accede únicamente a su propio espacio.<br>
-     Las contraseñas se almacenan cifradas con scrypt.</p>
+     Las contraseñas se almacenan cifradas con scrypt.<br><a href="/">Volver al inicio</a></p>
 </main>
 <script>%(js)s</script></body></html>""" % {"css": CSS, "aviso": bloque, "js": JS_COMUN + JS_ACCESO}
+
+
+# ------------------------------------------------------------ pagina publica
+CSS_INICIO = r"""
+.inicio{background:var(--blanco);min-height:100vh}
+.inicio .envoltura{width:100%;max-width:1120px;margin:0 auto;padding:0 24px}
+.nav-inicio{position:sticky;top:0;z-index:20;background:rgba(255,255,255,.88);
+-webkit-backdrop-filter:saturate(180%) blur(8px);backdrop-filter:saturate(180%) blur(8px);border-bottom:1px solid var(--borde)}
+.nav-inicio .envoltura{display:flex;align-items:center;justify-content:space-between;gap:16px;height:60px}
+.nav-inicio .marca-inicio{display:flex;align-items:center;gap:10px;font-weight:600;color:var(--texto);letter-spacing:-.01em}
+.nav-inicio .marca-inicio:hover{text-decoration:none}
+.nav-inicio nav{display:flex;align-items:center;gap:24px}
+.nav-inicio nav a:not(.btn){font-size:14px;color:var(--suave)}
+.nav-inicio nav a:not(.btn):hover{color:var(--texto);text-decoration:none}
+.heroe{padding:88px 0 72px;border-bottom:1px solid var(--borde);
+background:radial-gradient(1200px 400px at 50% -120px,#eef4ff 0,rgba(255,255,255,0) 70%)}
+.heroe .envoltura{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:48px;align-items:center}
+.anuncio{display:inline-flex;align-items:center;gap:8px;height:28px;padding:0 12px;border:1px solid var(--borde);
+border-radius:9999px;font-size:13px;color:var(--suave);background:var(--blanco);margin-bottom:20px}
+.anuncio b{color:var(--azul);font-weight:500}
+.heroe h1{font-size:52px;line-height:1.05;letter-spacing:-.035em;font-weight:700;margin:0 0 20px}
+.heroe p.lema{font-size:18px;line-height:1.55;color:var(--suave);margin:0 0 32px;max-width:52ch}
+.ctas{display:flex;gap:12px;flex-wrap:wrap}
+.ctas .btn{height:44px;padding:0 20px;font-size:15px;border-radius:8px}
+.terminal{background:#0a0a0a;color:#ededed;border-radius:12px;border:1px solid #262626;
+box-shadow:0 24px 60px -24px rgba(0,0,0,.35);overflow:hidden;font-family:var(--mono);font-size:12.5px;line-height:1.75}
+.terminal .barra-term{display:flex;align-items:center;gap:6px;padding:10px 14px;border-bottom:1px solid #262626;color:#8f8f8f}
+.terminal .barra-term i{width:10px;height:10px;border-radius:50%;background:#333}
+.terminal .barra-term span{margin-left:8px;font-size:12px}
+.terminal pre{background:none;border:0;color:inherit;padding:16px 18px;margin:0;font-size:12.5px;line-height:1.75;white-space:pre-wrap}
+.terminal .v{color:#45d483}.terminal .t{color:#8f8f8f}.terminal .a{color:#52a8ff}.terminal .c{color:#f5a623}
+.franja{padding:80px 0;border-bottom:1px solid var(--borde)}
+.franja.gris{background:var(--fondo)}
+.franja h2{font-size:32px;line-height:1.2;letter-spacing:-.025em;font-weight:700;margin:0 0 12px}
+.franja .intro{font-size:16px;color:var(--suave);margin:0 0 40px;max-width:60ch}
+.funciones{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border:1px solid var(--borde);border-radius:12px;overflow:hidden;background:var(--borde);gap:1px}
+.funcion{background:var(--blanco);padding:28px}
+.funcion svg{color:var(--texto);margin-bottom:14px}
+.funcion h3{font-size:15px;font-weight:600;margin:0 0 6px}
+.funcion p{font-size:14px;color:var(--suave);margin:0}
+.pasos{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;counter-reset:paso}
+.paso{background:var(--blanco);border:1px solid var(--borde);border-radius:12px;padding:24px}
+.paso::before{counter-increment:paso;content:counter(paso);display:grid;place-items:center;width:28px;height:28px;
+border-radius:50%;background:var(--primario);color:#fff;font-size:13px;font-weight:600;margin-bottom:16px}
+.paso h3{font-size:15px;font-weight:600;margin:0 0 6px}
+.paso p{font-size:14px;color:var(--suave);margin:0}
+.planes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;max-width:820px}
+.plan{border:1px solid var(--borde);border-radius:12px;padding:28px;background:var(--blanco)}
+.plan.destacado{border-color:var(--texto);box-shadow:0 0 0 1px var(--texto)}
+.plan h3{font-size:18px;font-weight:600;margin:0 0 4px}
+.plan .para{font-size:14px;color:var(--suave);margin:0 0 20px}
+.plan ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px;font-size:14px}
+.plan li{display:flex;gap:10px;align-items:flex-start}
+.plan li::before{content:"";flex:none;width:16px;height:16px;margin-top:2px;border-radius:50%;
+background:#effaf2 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='m4.5 8.2 2.2 2.2 4.8-4.8' fill='none' stroke='%231a7f37' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/16px no-repeat}
+.nota-planes{font-size:13px;color:var(--tenue);margin:20px 0 0}
+.cierre{padding:88px 0;text-align:center}
+.cierre h2{font-size:36px;letter-spacing:-.03em;font-weight:700;margin:0 0 12px}
+.cierre p{font-size:16px;color:var(--suave);margin:0 0 28px}
+.cierre .ctas{justify-content:center}
+.pie-inicio{border-top:1px solid var(--borde);padding:24px 0;font-size:13px;color:var(--tenue)}
+.pie-inicio .envoltura{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
+@media (max-width:900px){
+  .heroe{padding:56px 0 48px}
+  .heroe .envoltura{grid-template-columns:1fr;gap:32px}
+  .heroe h1{font-size:38px}
+  .funciones,.pasos{grid-template-columns:1fr}
+  .planes{grid-template-columns:1fr}
+  .nav-inicio nav a:not(.btn){display:none}
+  .inicio .envoltura{padding:0 16px}
+  .franja{padding:56px 0}
+}
+"""
+
+FUNCIONES_INICIO = [
+    ("rama", "Despliegue desde GitHub",
+     "Conecte un repositorio público y elija la rama. Cada commit nuevo se construye y se publica solo."),
+    ("imagen", "Dockerfile o imagen",
+     "¿Ya tiene la imagen en Docker Hub? Úsela. ¿Solo tiene el Dockerfile? Súbalo y la plataforma la construye."),
+    ("dominios", "Dominios con HTTPS",
+     "Cada aplicación recibe su subdominio al instante y puede sumar su dominio propio con certificado TLS."),
+    ("escalar", "Escalado automático",
+     "Las réplicas suben y bajan según el uso de CPU, dentro de los topes de su plan."),
+    ("limites", "Protección de tráfico",
+     "Límite de peticiones por minuto y de conexiones simultáneas por aplicación, sin configurar nada."),
+    ("grafico", "Métricas y despliegues",
+     "Historial de cada despliegue con su commit y métricas del clúster en tiempo real en Grafana."),
+]
+
+
+def pagina_inicio():
+    """La pagina publica: que es la plataforma y como empezar."""
+    e = html.escape
+    funciones = "".join('<div class="funcion">%s<h3>%s</h3><p>%s</p></div>'
+                        % (icono(i, 22), e(t), e(x)) for i, t, x in FUNCIONES_INICIO)
+    return """<!DOCTYPE html><html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<meta name="description" content="Despliegue su aplicación desde GitHub en Kubernetes, con dominio, HTTPS y escalado automático.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<title>PaaS — Despliegue su aplicación con un git push</title><style>%(css)s</style></head><body>
+<div class="inicio">
+<header class="nav-inicio"><div class="envoltura">
+  <a class="marca-inicio" href="/"><span class="sello">P</span>PaaS</a>
+  <nav aria-label="Principal">
+    <a href="#funciones">Funciones</a><a href="#como">Cómo funciona</a><a href="#planes">Planes</a>
+    <a class="btn btn-azul btn-chico" href="/entrar">Iniciar sesión</a>
+  </nav>
+</div></header>
+
+<main>
+<section class="heroe"><div class="envoltura">
+  <div>
+    <span class="anuncio"><b>Nuevo</b> Despliegue automático desde GitHub</span>
+    <h1>Su código en producción con un git push.</h1>
+    <p class="lema">Conecte su repositorio y la plataforma construye la imagen, la despliega en
+       Kubernetes y le entrega un dominio con HTTPS. Sin servidores que administrar.</p>
+    <div class="ctas">
+      <a class="btn btn-azul" href="/entrar">Entrar a la consola</a>
+      <a class="btn btn-linea" href="#como">Ver cómo funciona</a>
+    </div>
+  </div>
+  <div class="terminal" role="img" aria-label="Ejemplo de un despliegue desde GitHub">
+    <div class="barra-term"><i></i><i></i><i></i><span>Despliegues · mi-tienda</span></div>
+<pre><span class="c">●</span> Nuevo commit en <span class="a">main</span>  <span class="t">a1b2c3d</span>  Agrega ofertas
+<span class="t">  Clonando</span> github.com/usuario/mi-tienda
+<span class="t">  Revisando el Dockerfile</span>          <span class="v">ok</span>
+<span class="t">  Construyendo la imagen</span>           <span class="v">ok</span>
+<span class="t">  Cargando en el clúster</span>           <span class="v">ok</span>
+<span class="t">  helm upgrade · revisión 12</span>       <span class="v">ok</span>
+<span class="v">✓</span> Activo en <span class="a">https://mi-tienda.%(base)s</span></pre>
+  </div>
+</div></section>
+
+<section class="franja" id="funciones"><div class="envoltura">
+  <h2>Todo lo que su aplicación necesita para salir a Internet</h2>
+  <p class="intro">Usted escribe el código. La plataforma se encarga de construir, desplegar, escalar y proteger.</p>
+  <div class="funciones">%(funciones)s</div>
+</div></section>
+
+<section class="franja gris" id="como"><div class="envoltura">
+  <h2>De repositorio a URL en tres pasos</h2>
+  <p class="intro">El mismo flujo que usan los equipos profesionales, en su propio espacio aislado.</p>
+  <div class="pasos">
+    <div class="paso"><h3>Conecte su repositorio</h3>
+      <p>Pegue la URL de su repositorio público de GitHub y elija la rama. Su Dockerfile va en la raíz.</p></div>
+    <div class="paso"><h3>La plataforma construye</h3>
+      <p>Clona el último commit, revisa el Dockerfile, construye la imagen y la despliega con Helm.</p></div>
+    <div class="paso"><h3>Su aplicación responde</h3>
+      <p>En su subdominio de %(base)s. Con cada commit nuevo en la rama, se vuelve a desplegar sola.</p></div>
+  </div>
+</div></section>
+
+<section class="franja" id="planes"><div class="envoltura">
+  <h2>Planes</h2>
+  <p class="intro">Cada cliente trabaja en su propio espacio de Kubernetes, con topes que protegen a los demás.</p>
+  <div class="planes">
+    <div class="plan"><h3>Básico</h3><p class="para">Para aplicaciones con tráfico moderado.</p>
+      <ul><li>Hasta 3 réplicas con escalado automático</li><li>300 peticiones por minuto</li>
+          <li>10 conexiones simultáneas</li><li>Subdominio, dominio propio y HTTPS</li>
+          <li>Despliegue desde GitHub, Dockerfile o imagen</li></ul></div>
+    <div class="plan destacado"><h3>Profesional</h3><p class="para">Para aplicaciones con más demanda.</p>
+      <ul><li>Hasta 5 réplicas con escalado automático</li><li>600 peticiones por minuto</li>
+          <li>20 conexiones simultáneas</li><li>Subdominio, dominio propio y HTTPS</li>
+          <li>Despliegue desde GitHub, Dockerfile o imagen</li></ul></div>
+  </div>
+  <p class="nota-planes">Las cuentas las crea el administrador de la plataforma.</p>
+</div></section>
+
+<section class="cierre"><div class="envoltura">
+  <h2>Despliegue su próxima versión hoy</h2>
+  <p>Entre a la consola y conecte su repositorio.</p>
+  <div class="ctas"><a class="btn btn-azul" href="/entrar">Iniciar sesión</a></div>
+</div></section>
+</main>
+
+<footer class="pie-inicio"><div class="envoltura">
+  <span>PaaS multiinquilino sobre Kubernetes</span><span>Laboratorio universitario</span>
+</div></footer>
+</div>
+</body></html>""" % {"css": CSS + CSS_INICIO, "funciones": funciones, "base": e(DOMINIO_BASE)}
 
 
 PESTANAS = [("", "Resumen"), ("despliegues", "Despliegues"),
@@ -1254,8 +1540,8 @@ TITULOS = {"": "Resumen", "despliegues": "Despliegues", "metricas": "Métricas",
            "configuracion": "Archivo YAML"}
 GUIAS = {
     "despliegue": "Nombre de la aplicación, puerto y comportamiento del escalado.",
-    "imagen": "Indique una imagen publicada en un registro, o envíe su Dockerfile y la "
-              "plataforma construye la imagen por usted.",
+    "imagen": "Conecte un repositorio de GitHub, indique una imagen publicada en un registro "
+              "o envíe su Dockerfile: la plataforma construye la imagen por usted.",
     "dominios": "Direcciones en las que responde su aplicación y su certificado de seguridad.",
     "variables": "Credenciales de base de datos, claves de API y cualquier parámetro que su "
                  "aplicación lea del entorno.",
@@ -1413,11 +1699,22 @@ def _cascara(perfil, d, seccion, cuerpo, aviso="", guardar=True, refrescar=False
         "refresco": '\n<meta http-equiv="refresh" content="5">' if refrescar else "",
         "cliente": e(perfil["nombre"]), "ns": e(perfil["namespace"]),
         "app": e(str(d["appName"])), "sub": e(sub), "url": e(url),
-        "imagen": e("%s:%s" % (d["repository"], d["tag"])),
+        "imagen": e(_origen_corto(perfil, d)),
         "clase": clase, "estado": e(texto), "csrf": e(perfil.get("csrf", "")),
         "pestanas": _pestanas(seccion), "principal": principal,
         "i_redesplegar": icono("redesplegar", 16), "i_externo": icono("externo", 14),
     }
+
+
+def _origen_corto(perfil, d):
+    """En la cabecera: dueno/repo@rama si despliega desde GitHub, si no la imagen."""
+    if es_modo_git(d):
+        actual, _ = leer_conexiones(perfil)
+        if actual and normalizar_url_github(actual.get("url")):
+            rama = actual.get("rama") or next((x.get("rama") for x in leer_historial(perfil)
+                                               if x.get("rama")), "") or "predeterminada"
+            return "%s@%s" % (_slug(actual["url"]), rama)
+    return "%s:%s" % (d["repository"], d["tag"])
 
 
 def _acciones(seccion):
@@ -1459,6 +1756,13 @@ def _fila_despliegue(x, es_activo):
     e = html.escape
     clase, texto = estado_de(x, es_activo)
     meta = ['<code>%s</code>' % e(x.get("imagen") or "—")]
+    if x.get("commit"):
+        # Como en Render: el commit, su mensaje y la rama de origen.
+        meta = ['<span class="chip">%s %s</span>' % (icono("rama", 12), e(str(x.get("rama") or "")))
+                if x.get("rama") else "",
+                '<code>%s</code>%s' % (e(str(x["commit"])),
+                                       (" " + e(str(x.get("mensaje"))[:120])) if x.get("mensaje") else "")]
+        meta = [m for m in meta if m]
     if x.get("revision"):
         meta.append("revisión %s" % e(str(x["revision"])))
     if x.get("estado") != "en_curso" and x.get("duracion") is not None:
@@ -1508,7 +1812,7 @@ def vista_resumen(perfil, d, archivo):
     <div class="estado-caja"><div class="rotulo">Réplicas</div>
       <div class="dato">%(rep)s</div><div class="nota">%(nota)s</div></div>
     <div class="estado-caja"><div class="rotulo">Imagen</div>
-      <div class="dato chico">%(repo)s:%(tag)s</div>
+      <div class="dato chico">%(origen)s</div>
       <div class="nota">puerto %(puerto)d &nbsp;·&nbsp; <a href="/imagen">Cambiar</a></div></div>
     <div class="estado-caja"><div class="rotulo">Dominio</div>
       <div class="dato chico">%(dominio)s</div><div class="nota">%(tls)s &nbsp;·&nbsp; <a href="/dominios">Gestionar</a></div></div>
@@ -1521,7 +1825,7 @@ def vista_resumen(perfil, d, archivo):
     %(cuotas)s
   </div>""" % {
         "dato_ultimo": dato_ultimo, "nota_ultimo": nota_ultimo,
-        "rep": rep, "nota": nota, "repo": e(str(d["repository"])), "tag": e(str(d["tag"])),
+        "rep": rep, "nota": nota, "origen": e(_origen_corto(perfil, d)),
         "puerto": d["containerPort"], "dominio": e(subdominio(d)),
         "tls": "con certificado TLS" if d.get("tls") else "sin TLS",
         "recientes": _lista_despliegues(historial, 3) if historial else VACIO_DESPLIEGUES,
@@ -1630,7 +1934,7 @@ def vista_despliegue(perfil, d, csrf):
     }
 
 
-def vista_imagen(perfil, d, csrf, modo="enlace", informe=None):
+def vista_imagen(perfil, d, csrf, modo="enlace", informe=None, conexion=None):
     e = html.escape
     bloque = ""
     if informe:
@@ -1647,18 +1951,21 @@ def vista_imagen(perfil, d, csrf, modo="enlace", informe=None):
                       '<p>Imagen base detectada: <code>%s</code>. La plataforma construirá '
                       'su imagen en los próximos segundos.</p></div>'
                       % (clase, e(str(informe["formato"])), e(str(informe["base"]))))
-    archivo = modo == "archivo"
+    archivo, git = modo == "archivo", modo == "repositorio"
     return """<form method="post" action="/guardar/imagen" id="f-imagen" enctype="multipart/form-data" novalidate>
 <input type="hidden" name="csrf" value="%(csrf)s">
 <div class="panel">
   <h3>Origen de la imagen</h3>
   <p class="ayuda">Elija cómo obtiene la plataforma el contenedor de su aplicación.</p>
   <div class="opciones">
+    <label class="opcion"><input type="radio" name="modo" value="repositorio" %(m_g)s>
+      <span><b>Conectar un repositorio de GitHub</b><em>Se despliega con cada commit</em></span></label>
     <label class="opcion"><input type="radio" name="modo" value="enlace" %(m_e)s>
       <span><b>Tengo la imagen publicada</b><em>Docker Hub u otro registro</em></span></label>
     <label class="opcion"><input type="radio" name="modo" value="archivo" %(m_a)s>
       <span><b>Quiero enviar mi Dockerfile</b><em>La plataforma construye la imagen</em></span></label>
   </div>
+  <div id="bloque-repositorio"%(o_g)s>%(repositorio)s</div>
   <div id="bloque-enlace" class="rejilla"%(o_e)s>
     <label class="campo"><span class="etiqueta">Repositorio</span>
       <input type="text" name="repository" value="%(repo)s" data-regla="imagen"
@@ -1687,10 +1994,83 @@ def vista_imagen(perfil, d, csrf, modo="enlace", informe=None):
 %(acciones)s
 </form>""" % {
         "csrf": e(csrf), "repo": e(str(d["repository"])), "tag": e(str(d["tag"])),
-        "m_e": "" if archivo else "checked", "m_a": "checked" if archivo else "",
-        "o_e": " hidden" if archivo else "", "o_a": "" if archivo else " hidden",
+        "m_e": "checked" if modo == "enlace" else "", "m_a": "checked" if archivo else "",
+        "m_g": "checked" if git else "",
+        "o_e": "" if modo == "enlace" else " hidden", "o_a": "" if archivo else " hidden",
+        "o_g": "" if git else " hidden", "repositorio": _bloque_repositorio(perfil, d, conexion),
         "informe": bloque, "i_subir": icono("subir", 28), "acciones": _acciones("imagen"),
     }
+
+
+def _slug(url):
+    return str(url)[len("https://github.com/"):]
+
+
+def _bloque_repositorio(perfil, d, propuesta=None):
+    """
+    Al estilo de Render: el repositorio conectado con su rama y su ultimo
+    commit, los que ya se conectaron antes (un clic para volver a usarlos) y
+    el campo para pegar la URL de un repositorio publico.
+    """
+    e = html.escape
+    actual, lista = leer_conexiones(perfil)
+    conectado = actual if (actual and es_modo_git(d) and normalizar_url_github(actual.get("url"))) else None
+    propuesta = propuesta or {}
+    partes = []
+    if conectado:
+        ultimo = next((x for x in leer_historial(perfil) if x.get("commit")), None)
+        if ultimo:
+            clase, texto = estado_de(ultimo, ultimo.get("estado") == "ok")
+            commit = ('<div class="repo-commit"><span class="insignia %s">%s</span>'
+                      '<code>%s</code><span>%s</span><time>%s</time></div>'
+                      % (clase, e(texto), e(ultimo["commit"]), e(ultimo.get("mensaje") or ""),
+                         e(_hace(ultimo.get("inicio", "")))))
+        else:
+            commit = '<div class="repo-commit"><span class="insignia curso">Pendiente</span>' \
+                     '<span>La plataforma clonará la rama en unos segundos.</span></div>'
+        rama = conectado.get("rama") or (ultimo or {}).get("rama") or "predeterminada"
+        partes.append(
+            '<div class="repo-actual"><div class="repo-fila">%s<div class="repo-nombre">'
+            '<a href="%s" target="_blank" rel="noopener">%s</a>'
+            '<div class="repo-meta"><span class="chip">%s %s</span><span>%s</span></div></div></div>%s</div>'
+            % (icono("repo", 20), e(conectado["url"]), e(_slug(conectado["url"])), icono("rama", 13),
+               e(rama), "Despliegue automático con cada commit" if conectado.get("auto", True) is not False
+               else "Despliegue automático desactivado", commit))
+    if lista:
+        filas = []
+        for i, c in enumerate(lista):
+            es_actual = conectado and (c["url"], c.get("rama", "")) == (conectado["url"], conectado.get("rama", ""))
+            accion = ('<span class="insignia activo">Conectado</span>' if es_actual else
+                      '<button class="btn btn-linea btn-chico" type="submit" name="usar" value="%d" '
+                      'formnovalidate>Conectar</button>' % i)
+            filas.append('<li>%s<span class="repo-nombre"><b>%s</b><span class="repo-meta">%s %s · %s</span>'
+                         '</span>%s</li>'
+                         % (icono("repo", 16), e(_slug(c["url"])), icono("rama", 12),
+                            e(c.get("rama") or "predeterminada"), e(_hace(c.get("usado", ""))), accion))
+        partes.append('<div class="titulo-bloque">Repositorios conectados</div><ul class="repos">%s</ul>'
+                      % "".join(filas))
+    auto = propuesta.get("auto", (actual or {}).get("auto", True)) is not False
+    partes.append("""<div class="titulo-bloque">%(titulo)s</div>
+<div class="rejilla repo-campos">
+  <label class="campo"><span class="etiqueta">URL del repositorio público</span>
+    <input type="text" name="repo_url" value="%(url)s" data-regla="github"%(conectado)s placeholder="https://github.com/usuario/repositorio"
+           autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url">
+    <span class="pista">Solo repositorios públicos de github.com.</span></label>
+  <label class="campo"><span class="etiqueta">Rama</span>
+    <input type="text" name="repo_rama" value="%(rama)s" data-regla="rama" placeholder="predeterminada"
+           autocomplete="off" autocapitalize="off" spellcheck="false">
+    <span class="pista">Vacío: la rama predeterminada (main o master).</span></label>
+</div>
+<label class="interruptor repo-auto"><input type="checkbox" role="switch" name="repo_auto" %(auto)s>
+  <span>Desplegar automáticamente con cada commit</span></label>
+<p class="nota-archivo">La plataforma revisa la rama cada minuto. El Dockerfile debe estar en la raíz del
+   repositorio; se aplican las mismas revisiones que a un Dockerfile enviado, con un tope de 100 MB
+   y 2 minutos de descarga. Indique el puerto que expone su Dockerfile en <a href="/despliegue">General</a>.</p>"""
+                  % {"titulo": "Conectar otro repositorio" if (conectado or lista) else "Conectar un repositorio",
+                     "url": e(propuesta.get("url", "")), "rama": e(propuesta.get("rama", "")),
+                     "auto": "checked" if auto else "",
+                     "conectado": ' data-conectado="1"' if conectado else ""})
+    return "".join(partes)
 
 
 def vista_dominios(perfil, d, csrf):
@@ -1886,7 +2266,10 @@ class Manejador(BaseHTTPRequestHandler):
 
         token, s = self._sesion()
         if not s:
-            self._enviar(pagina_acceso()); return
+            # Sin sesion, la portada es la pagina publica; el resto pide entrar.
+            self._enviar(pagina_inicio() if ruta == "/" else pagina_acceso()); return
+        if ruta == "/entrar":
+            self._enviar("", 303, redirigir="/"); return
         perfil = self._perfil(s["usuario"])
         if not perfil:
             cerrar_sesion(token)
@@ -1919,7 +2302,8 @@ class Manejador(BaseHTTPRequestHandler):
         if seccion == "despliegue":
             cuerpo = vista_despliegue(perfil, d, s["csrf"])
         elif seccion == "imagen":
-            modo = "archivo" if str(d["repository"]).startswith("paas/") else "enlace"
+            modo = ("repositorio" if es_modo_git(d) else
+                    "archivo" if str(d["repository"]).startswith("paas/") else "enlace")
             cuerpo = vista_imagen(perfil, d, s["csrf"], modo=modo)
         elif seccion == "dominios":
             cuerpo = vista_dominios(perfil, d, s["csrf"])
@@ -1991,13 +2375,15 @@ class Manejador(BaseHTTPRequestHandler):
         modo = (form.get("modo", ["enlace"])[0] or "enlace").strip()
         informe = None
         etiqueta_local = None
+        conexion = None
 
         def responder(d, errores=(), informe=None, modo="enlace"):
             aviso = _avisos(list(errores), False)
             if seccion == "despliegue":
                 cuerpo = vista_despliegue(perfil, d, s["csrf"])
             elif seccion == "imagen":
-                cuerpo = vista_imagen(perfil, d, s["csrf"], modo=modo, informe=informe)
+                cuerpo = vista_imagen(perfil, d, s["csrf"], modo=modo, informe=informe,
+                                      conexion=conexion)
             elif seccion == "dominios":
                 cuerpo = vista_dominios(perfil, d, s["csrf"])
             elif seccion == "variables":
@@ -2028,6 +2414,42 @@ class Manejador(BaseHTTPRequestHandler):
             self._enviar("", 303, redirigir="/configuracion?ok=1")
             return
 
+        if seccion == "imagen" and modo == "repositorio":
+            _, lista = leer_conexiones(perfil)
+            usar = (form.get("usar", [""])[0] or "").strip()
+            if usar:
+                try:
+                    elegido = lista[int(usar)]
+                except (ValueError, IndexError):
+                    responder(actuales, ["Ese repositorio ya no esta en la lista."], modo=modo); return
+                conexion = {"url": elegido["url"], "rama": str(elegido.get("rama") or ""),
+                            "auto": form.get("repo_auto", ["off"])[0] == "on"}
+            else:
+                conexion = {"url": (form.get("repo_url", [""])[0] or "").strip(),
+                            "rama": (form.get("repo_rama", [""])[0] or "").strip(),
+                            "auto": form.get("repo_auto", ["off"])[0] == "on"}
+                actual, _ = leer_conexiones(perfil)
+                if not conexion["url"] and actual and es_modo_git(actuales):
+                    # Sin URL nueva se conserva el repositorio conectado (p. ej. solo
+                    # se cambio el despliegue automatico).
+                    conexion["url"] = str(actual.get("url", ""))
+                    conexion["rama"] = conexion["rama"] or str(actual.get("rama") or "")
+            errores = []
+            url = normalizar_url_github(conexion["url"])
+            if not conexion["url"]:
+                errores.append("Pegue la URL de su repositorio de GitHub.")
+            elif not url:
+                errores.append("La URL debe ser de un repositorio de github.com, por ejemplo "
+                               "https://github.com/usuario/repositorio.")
+            if conexion["rama"] and not RAMA_GIT.match(conexion["rama"]):
+                errores.append("El nombre de la rama no es valido.")
+            if errores:
+                responder(actuales, errores, modo=modo); return
+            conexion["url"] = url
+            app = re.sub(r"[^a-z0-9._\-]", "", str(actuales["appName"]).lower()) or "app"
+            form["repository"] = ["paas/%s/%s" % (perfil["namespace"], app)]
+            form["tag"] = [MARCA_GIT]
+
         if seccion == "imagen" and modo == "archivo":
             if not archivos:
                 responder(actuales, ["Seleccione un archivo para enviar."], modo="archivo"); return
@@ -2053,6 +2475,8 @@ class Manejador(BaseHTTPRequestHandler):
         try:
             if etiqueta_local and informe:
                 registrar_construccion(perfil, archivos[0][0], archivos[0][1], informe, etiqueta_local)
+            if conexion:
+                guardar_conexion(perfil, conexion["url"], conexion["rama"], conexion["auto"])
             escribir_valores(perfil["archivo"], d, perfil["nombre"])
         except Exception as err:
             responder(d, ["No se pudo guardar: %s" % err], informe=informe, modo=modo); return

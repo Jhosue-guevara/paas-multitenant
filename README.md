@@ -56,10 +56,12 @@ Los permisos del sistema de archivos refuerzan la separación:
 ├── clientes/<cliente>/                             la escriben panel y watcher: todo lo
 │   ├── values.yaml               660  paas-admin:paas-edicion   que hay aqui es dato del cliente
 │   ├── historial.json            664  paas-admin   lo escribe el watcher, lo lee el panel
+│   ├── repositorio.json               paas-cliente repositorio de GitHub conectado; el watcher lo revalida
 │   └── build/                         paas-cliente subida y solicitud.json; el watcher solo lee
 ├── dominios.json                 644  paas-admin   registro de dominios: el panel lo lee,
 │                                                   solo el watcher lo escribe
 ├── construcciones.json           600  paas-admin   solicitudes ya construidas
+├── repositorios.json             600  paas-admin   ultimo commit construido e intentado por cliente
 └── .kube/config                  600  paas-admin
 
 /var/lib/paas-web/
@@ -81,6 +83,34 @@ $ curl -X POST .../guardar -d "maxReplicas=50&rpm=99999"
 El maximo de replicas debe estar entre 1 y 5.
 El limite de peticiones debe estar entre 1 y 600.
 ```
+
+## Despliegue desde GitHub
+
+Como en Render, el cliente puede conectar un repositorio en **Ajustes → Imagen →
+Conectar un repositorio de GitHub**: pega la URL y, si quiere, la rama. Los
+repositorios que ya conectó quedan en una lista para volver a usarlos con un clic.
+
+No hace falta cuenta ni token de GitHub, porque solo se admiten **repositorios
+públicos de github.com**: el watcher habla con GitHub por https como cualquier `git
+clone`. Render y Vercel instalan una *GitHub App* que les avisa por webhook de cada
+push; este servidor no es accesible desde Internet, así que la plataforma pregunta
+cada minuto con `git ls-remote` en qué commit está la rama (una consulta de pocos
+bytes) y, si avanzó, reconstruye y despliega.
+
+1. El panel guarda la conexión en `repositorio.json` y escribe en el `values.yaml`
+   la imagen `paas/<namespace>/<app>` con la etiqueta `git`, que significa "el último
+   commit construido".
+2. El watcher resuelve el commit, clona solo ese commit (`--depth 1`), comprueba el
+   árbol (sin enlaces simbólicos, tope de 100 MB y 20 000 archivos, 2 minutos de
+   descarga, `Dockerfile` en la raíz) y lo construye con el mismo `docker build`, el
+   mismo analizador de Dockerfile y el mismo almacén aislado que una subida.
+3. Helm recibe la imagen `paas/<namespace>/<app>:git-<sha>`. El historial del cliente
+   anota la rama, el SHA corto y el mensaje del commit.
+
+Un commit que falla no se reintenta cada minuto: se espera al siguiente. Un cambio de
+configuración sin commit nuevo reutiliza la imagen ya construida; "Redesplegar"
+reconstruye. Git corre sin configuración del sistema, sin ayudantes de credenciales,
+solo con https y sin seguir redirecciones.
 
 ## Aislamiento entre inquilinos
 
@@ -146,7 +176,9 @@ sudo -u paas-cliente python3 /var/lib/paas-web/panel.py --crear-cliente
 sudo systemctl enable --now paas-panel paas-watcher
 ```
 
-El panel queda en `http://<servidor>:8088`.
+El panel queda en `http://<servidor>:8088`: sin sesión muestra la página pública de la
+plataforma, y la consola está en `/entrar`. El servidor necesita `git` instalado y salida
+a `github.com` por el puerto 443.
 
 ## Monitoreo
 
