@@ -1,0 +1,257 @@
+apiVersion: batch/v1
+kind: Job
+metadata: {name: crear-cola-vip, namespace: super-selectos}
+spec:
+  backoffLimit: 20
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: crear
+          image: rabbitmq:3-management
+          command:
+            - sh
+            - -c
+            - |
+              until rabbitmqadmin --host=rabbitmq-service --port=15672 declare queue name=pedidos-vip durable=true arguments='{"x-max-priority":10}'; do sleep 10; done
+          resources:
+            requests: {cpu: 20m, memory: 64Mi}
+            limits:   {cpu: 200m, memory: 128Mi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: worker-app, namespace: super-selectos}
+spec:
+  replicas: 0
+  selector: {matchLabels: {app: worker-app}}
+  template:
+    metadata: {labels: {app: worker-app}}
+    spec:
+      terminationGracePeriodSeconds: 3
+      containers:
+        - name: worker
+          image: curlimages/curl:latest
+          command:
+            - sh
+            - -c
+            - |
+              trap "exit 0" TERM
+              echo "Worker normal listo para pedidos-selectos"
+              while true; do
+                RES=$(curl -s -u guest:guest -X POST -H "content-type:application/json" \
+                  -d '{"count":1,"ackmode":"ack_requeue_false","encoding":"auto"}' \
+                  http://rabbitmq-service:15672/api/queues/%2F/pedidos-selectos/get)
+                if [ "$RES" = "[]" ] || [ -z "$RES" ]; then sleep 2; else
+                  M=$(echo "$RES" | sed -n 's/.*"payload":"\([^"]*\)".*/\1/p')
+                  echo "$(date +%T) [normal] $M atendido"
+                  sleep 1
+                fi
+              done
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits:   {cpu: 100m, memory: 32Mi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: worker-vip, namespace: super-selectos}
+spec:
+  replicas: 0
+  selector: {matchLabels: {app: worker-vip}}
+  template:
+    metadata: {labels: {app: worker-vip}}
+    spec:
+      terminationGracePeriodSeconds: 3
+      containers:
+        - name: worker
+          image: curlimages/curl:latest
+          command:
+            - sh
+            - -c
+            - |
+              trap "exit 0" TERM
+              echo "Worker VIP listo para pedidos-vip"
+              while true; do
+                RES=$(curl -s -u guest:guest -X POST -H "content-type:application/json" \
+                  -d '{"count":1,"ackmode":"ack_requeue_false","encoding":"auto"}' \
+                  http://rabbitmq-service:15672/api/queues/%2F/pedidos-vip/get)
+                if [ "$RES" = "[]" ] || [ -z "$RES" ]; then sleep 1; else
+                  P=$(echo "$RES" | sed -n 's/.*"priority":\([0-9]*\).*/\1/p')
+                  M=$(echo "$RES" | sed -n 's/.*"payload":"\([^"]*\)".*/\1/p')
+                  echo "$(date +%T) [prioridad ${P:-0}] $M atendido"
+                  sleep 1
+                fi
+              done
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits:   {cpu: 300m, memory: 128Mi}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata: {name: escalador-pedidos, namespace: super-selectos}
+spec:
+  scaleTargetRef: {name: worker-app}
+  minReplicaCount: 0
+  maxReplicaCount: 8
+  pollingInterval: 15
+  cooldownPeriod: 20
+  triggers:
+    - type: rabbitmq
+      metadata:
+        protocol: amqp
+        queueName: pedidos-selectos
+        mode: QueueLength
+        value: "15"
+        host: amqp://guest:guest@rabbitmq-service.super-selectos.svc.cluster.local:5672/
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata: {name: escalador-vip, namespace: super-selectos}
+spec:
+  scaleTargetRef: {name: worker-vip}
+  minReplicaCount: 0
+  maxReplicaCount: 10
+  pollingInterval: 5
+  cooldownPeriod: 15
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: 0
+          policies: [{type: Pods, value: 10, periodSeconds: 5}]
+  triggers:
+    - type: rabbitmq
+      metadata:
+        protocol: amqp
+        queueName: pedidos-vip
+        mode: QueueLength
+        value: "1"
+        host: amqp://guest:guest@rabbitmq-service.super-selectos.svc.cluster.local:5672/
+---
+apiVersion: batch/v1
+kind: Job
+metadata: {name: crear-cola-vip, namespace: almacenes-siman}
+spec:
+  backoffLimit: 20
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: crear
+          image: rabbitmq:3-management
+          command:
+            - sh
+            - -c
+            - |
+              until rabbitmqadmin --host=rabbitmq-service --port=15672 declare queue name=pedidos-vip durable=true arguments='{"x-max-priority":10}'; do sleep 10; done
+          resources:
+            requests: {cpu: 20m, memory: 64Mi}
+            limits:   {cpu: 200m, memory: 128Mi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: worker-app, namespace: almacenes-siman}
+spec:
+  replicas: 0
+  selector: {matchLabels: {app: worker-app}}
+  template:
+    metadata: {labels: {app: worker-app}}
+    spec:
+      terminationGracePeriodSeconds: 3
+      containers:
+        - name: worker
+          image: curlimages/curl:latest
+          command:
+            - sh
+            - -c
+            - |
+              trap "exit 0" TERM
+              echo "Worker normal listo para pedidos-siman"
+              while true; do
+                RES=$(curl -s -u guest:guest -X POST -H "content-type:application/json" \
+                  -d '{"count":1,"ackmode":"ack_requeue_false","encoding":"auto"}' \
+                  http://rabbitmq-service:15672/api/queues/%2F/pedidos-siman/get)
+                if [ "$RES" = "[]" ] || [ -z "$RES" ]; then sleep 2; else
+                  M=$(echo "$RES" | sed -n 's/.*"payload":"\([^"]*\)".*/\1/p')
+                  echo "$(date +%T) [normal] $M atendido"
+                  sleep 1
+                fi
+              done
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits:   {cpu: 100m, memory: 32Mi}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: worker-vip, namespace: almacenes-siman}
+spec:
+  replicas: 0
+  selector: {matchLabels: {app: worker-vip}}
+  template:
+    metadata: {labels: {app: worker-vip}}
+    spec:
+      terminationGracePeriodSeconds: 3
+      containers:
+        - name: worker
+          image: curlimages/curl:latest
+          command:
+            - sh
+            - -c
+            - |
+              trap "exit 0" TERM
+              echo "Worker VIP listo para pedidos-vip"
+              while true; do
+                RES=$(curl -s -u guest:guest -X POST -H "content-type:application/json" \
+                  -d '{"count":1,"ackmode":"ack_requeue_false","encoding":"auto"}' \
+                  http://rabbitmq-service:15672/api/queues/%2F/pedidos-vip/get)
+                if [ "$RES" = "[]" ] || [ -z "$RES" ]; then sleep 1; else
+                  P=$(echo "$RES" | sed -n 's/.*"priority":\([0-9]*\).*/\1/p')
+                  M=$(echo "$RES" | sed -n 's/.*"payload":"\([^"]*\)".*/\1/p')
+                  echo "$(date +%T) [prioridad ${P:-0}] $M atendido"
+                  sleep 1
+                fi
+              done
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits:   {cpu: 300m, memory: 128Mi}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata: {name: escalador-pedidos, namespace: almacenes-siman}
+spec:
+  scaleTargetRef: {name: worker-app}
+  minReplicaCount: 0
+  maxReplicaCount: 10
+  pollingInterval: 15
+  cooldownPeriod: 20
+  triggers:
+    - type: rabbitmq
+      metadata:
+        protocol: amqp
+        queueName: pedidos-siman
+        mode: QueueLength
+        value: "15"
+        host: amqp://guest:guest@rabbitmq-service.almacenes-siman.svc.cluster.local:5672/
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata: {name: escalador-vip, namespace: almacenes-siman}
+spec:
+  scaleTargetRef: {name: worker-vip}
+  minReplicaCount: 0
+  maxReplicaCount: 8
+  pollingInterval: 5
+  cooldownPeriod: 15
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: 0
+          policies: [{type: Pods, value: 8, periodSeconds: 5}]
+  triggers:
+    - type: rabbitmq
+      metadata:
+        protocol: amqp
+        queueName: pedidos-vip
+        mode: QueueLength
+        value: "1"
+        host: amqp://guest:guest@rabbitmq-service.almacenes-siman.svc.cluster.local:5672/

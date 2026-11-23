@@ -1,0 +1,146 @@
+{
+  "apiVersion": "v1",
+  "kind": "List",
+  "items": [
+    {
+      "apiVersion": "apps/v1",
+      "kind": "Deployment",
+      "metadata": {
+        "annotations": {
+          "deployment.kubernetes.io/revision": "2"
+        },
+        "name": "worker-app",
+        "namespace": "almacenes-siman"
+      },
+      "spec": {
+        "progressDeadlineSeconds": 600,
+        "replicas": 0,
+        "revisionHistoryLimit": 10,
+        "selector": {
+          "matchLabels": {
+            "app": "worker-app"
+          }
+        },
+        "strategy": {
+          "rollingUpdate": {
+            "maxSurge": "25%",
+            "maxUnavailable": "25%"
+          },
+          "type": "RollingUpdate"
+        },
+        "template": {
+          "metadata": {
+            "labels": {
+              "app": "worker-app"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "args": [
+                  "echo \"Worker iniciado. Esperando mensajes de pedidos-siman...\"\nwhile true; do\n  RES=$(curl -s -u guest:guest -X POST -H \"content-type:application/json\"                 -d '{\"count\":1,\"ackmode\":\"ack_requeue_false\",\"encoding\":\"auto\"}'                 http://rabbitmq-service.almacenes-siman.svc.cluster.local:15672/api/queues/%2F/pedidos-siman/get)\n  if [ \"$RES\" = \"[]\" ] || [ -z \"$RES\" ]; then\n    sleep 2\n  else\n    echo \"Pedido procesado y confirmado (ACK) -> $RES\"\n    sleep 1\n  fi\ndone\n"
+                ],
+                "command": [
+                  "/bin/sh",
+                  "-c"
+                ],
+                "image": "curlimages/curl:latest",
+                "imagePullPolicy": "Always",
+                "name": "worker",
+                "resources": {
+                  "limits": {
+                    "cpu": "100m",
+                    "memory": "32Mi"
+                  },
+                  "requests": {
+                    "cpu": "10m",
+                    "memory": "16Mi"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Always",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 5
+          }
+        }
+      }
+    },
+    {
+      "apiVersion": "keda.sh/v1alpha1",
+      "kind": "ScaledObject",
+      "metadata": {
+        "finalizers": [
+          "finalizer.keda.sh"
+        ],
+        "labels": {
+          "scaledobject.keda.sh/name": "escalador-pedidos"
+        },
+        "name": "escalador-pedidos",
+        "namespace": "almacenes-siman"
+      },
+      "spec": {
+        "cooldownPeriod": 20,
+        "maxReplicaCount": 10,
+        "minReplicaCount": 0,
+        "pollingInterval": 5,
+        "scaleTargetRef": {
+          "name": "worker-app"
+        },
+        "triggers": [
+          {
+            "metadata": {
+              "host": "amqp://guest:guest@rabbitmq-service.almacenes-siman.svc.cluster.local:5672/",
+              "mode": "QueueLength",
+              "protocol": "amqp",
+              "queueName": "pedidos-siman",
+              "value": "2"
+            },
+            "type": "rabbitmq"
+          }
+        ]
+      }
+    },
+    {
+      "apiVersion": "v1",
+      "kind": "Service",
+      "metadata": {
+        "labels": {
+          "run": "rabbitmq"
+        },
+        "name": "rabbitmq-service",
+        "namespace": "almacenes-siman"
+      },
+      "spec": {
+        "internalTrafficPolicy": "Cluster",
+        "ipFamilies": [
+          "IPv4"
+        ],
+        "ipFamilyPolicy": "SingleStack",
+        "ports": [
+          {
+            "name": "amqp",
+            "port": 5672,
+            "protocol": "TCP",
+            "targetPort": 5672
+          },
+          {
+            "name": "http",
+            "port": 15672,
+            "protocol": "TCP",
+            "targetPort": 15672
+          }
+        ],
+        "selector": {
+          "app": "rabbitmq"
+        },
+        "sessionAffinity": "None",
+        "type": "ClusterIP"
+      }
+    }
+  ]
+}
