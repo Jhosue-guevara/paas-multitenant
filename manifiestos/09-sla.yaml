@@ -1,0 +1,73 @@
+# ---------- Fase 1: cuotas por nivel de SLA ----------
+apiVersion: v1
+kind: ResourceQuota
+metadata: {name: sla-bronce-quota, namespace: super-selectos}
+spec:
+  hard:
+    limits.cpu: "1"
+    limits.memory: 1Gi
+    pods: "6"
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata: {name: sla-oro-quota, namespace: almacenes-siman}
+spec:
+  hard:
+    limits.cpu: "4"
+    limits.memory: 4Gi
+    pods: "20"
+---
+# ---------- Fase 2: continuidad del cliente critico ----------
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: sla-oro-pdb, namespace: almacenes-siman}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app: worker-app}
+---
+# ---------- Fase 3: escalado segun SLA ----------
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata: {name: escalador-pedidos, namespace: super-selectos}
+spec:
+  scaleTargetRef: {name: worker-app}
+  minReplicaCount: 0
+  maxReplicaCount: 5
+  pollingInterval: 15
+  cooldownPeriod: 20
+  triggers:
+    - type: rabbitmq
+      metadata:
+        protocol: amqp
+        queueName: pedidos-selectos
+        mode: QueueLength
+        value: "15"
+        host: amqp://guest:guest@rabbitmq-service.super-selectos.svc.cluster.local:5672/
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata: {name: escalador-pedidos, namespace: almacenes-siman}
+spec:
+  scaleTargetRef: {name: worker-app}
+  minReplicaCount: 1
+  maxReplicaCount: 15
+  pollingInterval: 5
+  cooldownPeriod: 30
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: 0
+          policies: [{type: Pods, value: 15, periodSeconds: 5}]
+        scaleDown:
+          stabilizationWindowSeconds: 30
+          policies: [{type: Percent, value: 100, periodSeconds: 15}]
+  triggers:
+    - type: rabbitmq
+      metadata:
+        protocol: amqp
+        queueName: pedidos-siman
+        mode: QueueLength
+        value: "2"
+        host: amqp://guest:guest@rabbitmq-service.almacenes-siman.svc.cluster.local:5672/
