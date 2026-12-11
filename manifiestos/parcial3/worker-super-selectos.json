@@ -1,0 +1,124 @@
+{
+  "apiVersion": "apps/v1",
+  "kind": "Deployment",
+  "metadata": {
+    "name": "worker-eventos",
+    "namespace": "super-selectos",
+    "labels": {
+      "app": "worker-eventos"
+    }
+  },
+  "spec": {
+    "replicas": 0,
+    "selector": {
+      "matchLabels": {
+        "app": "worker-eventos"
+      }
+    },
+    "template": {
+      "metadata": {
+        "labels": {
+          "app": "worker-eventos"
+        }
+      },
+      "spec": {
+        "securityContext": {},
+        "containers": [
+          {
+            "env": [
+              {
+                "name": "ENTORNO",
+                "value": "produccion"
+              },
+              {
+                "name": "CLIENTE",
+                "value": "Super Selectos"
+              },
+              {
+                "name": "DB_HOST",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "HOST",
+                    "name": "db-base2"
+                  }
+                }
+              },
+              {
+                "name": "DB_PORT",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "PORT",
+                    "name": "db-base2"
+                  }
+                }
+              },
+              {
+                "name": "DB_NAME",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "NAME",
+                    "name": "db-base2"
+                  }
+                }
+              },
+              {
+                "name": "DB_USER",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "USER",
+                    "name": "db-base2"
+                  }
+                }
+              },
+              {
+                "name": "DB_PASSWORD",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "PASSWORD",
+                    "name": "db-base2"
+                  }
+                }
+              },
+              {
+                "name": "DB_URL",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "URL",
+                    "name": "db-base2"
+                  }
+                }
+              }
+            ],
+            "image": "paas/super-selectos/tienda-selectos:git-8d85692b4022",
+            "imagePullPolicy": "Never",
+            "name": "worker",
+            "resources": {
+              "requests": {
+                "cpu": "50m",
+                "memory": "64Mi"
+              },
+              "limits": {
+                "cpu": "200m",
+                "memory": "128Mi"
+              }
+            },
+            "terminationMessagePath": "/dev/termination-log",
+            "terminationMessagePolicy": "File",
+            "command": [
+              "php",
+              "/var/www/worker/worker.php"
+            ],
+            "envFrom": [
+              {
+                "configMapRef": {
+                  "name": "eventos-config"
+                }
+              }
+            ]
+          }
+        ],
+        "terminationGracePeriodSeconds": 5
+      }
+    }
+  }
+}
