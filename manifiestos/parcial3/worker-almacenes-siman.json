@@ -1,0 +1,124 @@
+{
+  "apiVersion": "apps/v1",
+  "kind": "Deployment",
+  "metadata": {
+    "name": "worker-eventos",
+    "namespace": "almacenes-siman",
+    "labels": {
+      "app": "worker-eventos"
+    }
+  },
+  "spec": {
+    "replicas": 1,
+    "selector": {
+      "matchLabels": {
+        "app": "worker-eventos"
+      }
+    },
+    "template": {
+      "metadata": {
+        "labels": {
+          "app": "worker-eventos"
+        }
+      },
+      "spec": {
+        "securityContext": {},
+        "containers": [
+          {
+            "env": [
+              {
+                "name": "ENTORNO",
+                "value": "produccion"
+              },
+              {
+                "name": "CLIENTE",
+                "value": "Almacenes Siman"
+              },
+              {
+                "name": "DB_HOST",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "HOST",
+                    "name": "db-base1"
+                  }
+                }
+              },
+              {
+                "name": "DB_PORT",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "PORT",
+                    "name": "db-base1"
+                  }
+                }
+              },
+              {
+                "name": "DB_NAME",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "NAME",
+                    "name": "db-base1"
+                  }
+                }
+              },
+              {
+                "name": "DB_USER",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "USER",
+                    "name": "db-base1"
+                  }
+                }
+              },
+              {
+                "name": "DB_PASSWORD",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "PASSWORD",
+                    "name": "db-base1"
+                  }
+                }
+              },
+              {
+                "name": "DB_URL",
+                "valueFrom": {
+                  "secretKeyRef": {
+                    "key": "URL",
+                    "name": "db-base1"
+                  }
+                }
+              }
+            ],
+            "image": "paas/almacenes-siman/tienda-siman:git-b2a8e5157fed",
+            "imagePullPolicy": "Never",
+            "name": "worker",
+            "resources": {
+              "requests": {
+                "cpu": "50m",
+                "memory": "64Mi"
+              },
+              "limits": {
+                "cpu": "200m",
+                "memory": "128Mi"
+              }
+            },
+            "terminationMessagePath": "/dev/termination-log",
+            "terminationMessagePolicy": "File",
+            "command": [
+              "python",
+              "worker.py"
+            ],
+            "envFrom": [
+              {
+                "configMapRef": {
+                  "name": "eventos-config"
+                }
+              }
+            ]
+          }
+        ],
+        "terminationGracePeriodSeconds": 5
+      }
+    }
+  }
+}

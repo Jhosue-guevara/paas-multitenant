@@ -1,0 +1,54 @@
+# Tenant beta: Almacenes Siman (SLA premium / oro)
+apiVersion: v1
+kind: ResourceQuota
+metadata: {name: sla-oro-quota, namespace: almacenes-siman}
+spec:
+  hard:
+    limits.cpu: "4"
+    limits.memory: 4Gi
+    pods: "20"
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: eventos-config, namespace: almacenes-siman}
+data:
+  TENANT: almacenes-siman
+  COLA_EVENTOS: eventos-siman
+  AMQP_HOST: rabbitmq-service
+  AMQP_PORT: "5672"
+  PROCESO_MS: "1000"
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: {name: sla-oro-pdb, namespace: almacenes-siman}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: {app: worker-eventos}
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata: {name: escalador-eventos, namespace: almacenes-siman}
+spec:
+  scaleTargetRef: {name: worker-eventos}
+  minReplicaCount: 1          # sin arranque en frio: siempre un worker listo
+  maxReplicaCount: 10
+  pollingInterval: 5
+  cooldownPeriod: 30
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: 0
+          policies: [{type: Pods, value: 10, periodSeconds: 5}]
+        scaleDown:
+          stabilizationWindowSeconds: 30
+          policies: [{type: Percent, value: 100, periodSeconds: 15}]
+  triggers:
+    - type: rabbitmq
+      metadata:
+        protocol: amqp
+        queueName: eventos-siman
+        mode: QueueLength
+        value: "2"
+        host: amqp://guest:guest@rabbitmq-service.almacenes-siman.svc.cluster.local:5672/
